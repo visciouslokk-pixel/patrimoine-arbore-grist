@@ -1,0 +1,68 @@
+:root {
+  font: 16px/1.45 system-ui, sans-serif;
+  color: #1d3129;
+  background: #f0f3ed;
+  --paper: #fff;
+  --stroke: #d7dfd7;
+  --green: #245641;
+  --muted: #516557;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: .75rem; background: #153528; color: white; padding: .6rem max(1rem, 3vw); }
+.brand { color: inherit; background: transparent; border: 0; padding: 0; font-size: 1.15rem; }
+.access { font-size: .82rem; color: #e2eee3; text-align: right; }
+main { max-width: 1440px; margin: auto; padding: 1rem max(1rem, 3vw); }
+.welcome { color: white; background: #245641; padding: clamp(1.25rem, 4vw, 3rem); border-radius: 1rem; }
+h1, h2, h3, p { margin: 0 0 .65rem; }
+h1 { font-size: clamp(1.65rem, 4vw, 2.7rem); letter-spacing: -.035em; }
+h2 { font-size: 1.32rem; line-height: 1.2; }
+h3 { font-size: 1rem; }
+.welcome p { color: #e2eee3; }
+button, input, select, textarea { font: inherit; }
+button { min-height: 44px; padding: .55rem .85rem; border: 1px solid var(--stroke); border-radius: .55rem; background: white; color: #1c4132; cursor: pointer; font-weight: 650; }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 3px solid #d09114; outline-offset: 3px; }
+.primary { background: var(--green); color: white; border-color: var(--green); }
+.welcome .primary { background: #e1efc9; color: #153528; border-color: #e1efc9; }
+.actions, .toolbar, .search-bar, .zone { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.search-bar input { flex: 1 1 13rem; }
+input, select, textarea { width: 100%; color: #1d3129; background: #fff; padding: .55rem .65rem; border: 1px solid #aebdb0; border-radius: .45rem; min-height: 44px; }
+textarea { min-height: 6rem; resize: vertical; }
+label { display: grid; gap: .25rem; font-weight: 600; min-width: 0; }
+label.checkbox { display: flex; align-items: center; gap: .5rem; }
+input[type=checkbox] { width: 1.3rem; height: 1.3rem; min-height: 0; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .65rem; margin: .6rem 0; }
+details { margin: .6rem 0; }
+summary { cursor: pointer; min-height: 44px; display: list-item; padding: .55rem 0; }
+#notice { color: var(--muted); margin: .7rem 0; overflow-wrap: anywhere; }
+#notice:empty { display: none; }
+#notice.error, .warning { color: #8d291b; }
+.results { background: white; border-radius: .7rem; border: 1px solid var(--stroke); margin: .75rem 0; padding: .8rem; }
+.result-group + .result-group { border-top: 1px solid var(--stroke); margin-top: .5rem; padding-top: .5rem; }
+.row { text-align: left; width: 100%; display: grid; gap: .15rem; margin-bottom: .35rem; }
+small, .muted, .attribution { color: var(--muted); }
+.workspace { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(17rem, 1fr); align-items: start; gap: .85rem; }
+.cartography, .panel { background: white; border-radius: .8rem; border: 1px solid var(--stroke); overflow: hidden; }
+.toolbar, .zone { padding: .55rem; }
+.toolbar button[aria-pressed=true] { background: #e3eedb; border-color: #b7c8ae; }
+.map { min-height: clamp(14rem, 54vh, 35rem); background: #263b32; position: relative; }
+.map svg { display: block; position: absolute; width: 100%; height: 100%; touch-action: none; }
+.map[data-armed=true] { cursor: crosshair; outline: 3px solid #f6be4a; outline-offset: -3px; }
+.attribution { margin: 0; padding: .28rem .55rem; font-size: .73rem; }
+#zone-status { font-size: .82rem; margin: 0; flex: 1 1 9rem; }
+.panel { padding: .9rem; }
+.panel section, .panel form { margin-top: .9rem; }
+.panel ul { padding-left: 1.25rem; }
+.panel .actions { margin: .65rem 0; }
+.panel .datum { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem; padding: .3rem 0; border-bottom: 1px solid var(--stroke); }
+.panel .datum dd { margin: 0; overflow-wrap: anywhere; }
+.panel .selection { border-color: var(--green); background: #e9f1e5; }
+.panel .history { margin: .5rem 0 0; padding: .55rem; border: 1px solid var(--stroke); border-radius: .55rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.panel .history time { font-weight: 700; }
+@media (max-width: 710px) {
+  main { padding: .75rem; }
+  .workspace { grid-template-columns: 1fr; }
+  .map { min-height: clamp(12rem, 45vh, 23rem); }
+}

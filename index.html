@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light">
+  <title>Patrimoine arboré</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./grist-plugin-api.js"></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <button id="home" class="brand" type="button" aria-label="Retour à l’accueil">Patrimoine arboré</button>
+    <span id="access" class="access">Pilote terrain</span>
+  </header>
+  <main>
+    <section id="welcome" class="welcome">
+      <div>
+        <h1>Retrouver un site</h1>
+        <p>Recherchez un bâtiment, une adresse ou une parcelle.</p>
+        <div class="actions">
+          <button type="button" id="start-search" class="primary">Rechercher un site</button>
+          <button type="button" id="start-map">Ouvrir la carte du pilote</button>
+        </div>
+      </div>
+    </section>
+    <form id="search" role="search" hidden>
+      <label for="query">Bâtiment, adresse ou parcelle</label>
+      <div class="search-bar">
+        <input id="query" type="search" autocomplete="off" placeholder="Gilbert Dru, Jeanne Hachette, AZ 0239…">
+        <button type="submit" class="primary">Rechercher</button>
+      </div>
+      <details>
+        <summary>Saisie parcellaire détaillée</summary>
+        <div class="fields">
+          <label>Commune ou code INSEE<input name="commune" placeholder="Lyon 3e ou 69383"></label>
+          <label>Préfixe<input name="prefixe" inputmode="numeric" maxlength="3" placeholder="000"></label>
+          <label>Section<input name="section" maxlength="2" placeholder="AZ"></label>
+          <label>Numéro<input name="numero" inputmode="numeric" maxlength="4" placeholder="0239"></label>
+        </div>
+        <button type="submit" name="mode" value="cadastre">Chercher la parcelle</button>
+      </details>
+    </form>
+    <p id="notice" role="status" aria-live="polite"></p>
+    <div id="results" class="results" hidden></div>
+    <section id="workspace" class="workspace" hidden>
+      <div class="cartography">
+        <div class="toolbar">
+          <button type="button" id="cadastre" aria-pressed="true">Cadastre</button>
+          <button type="button" id="center">Cadrer</button>
+          <button type="button" id="zoom-in" aria-label="Agrandir la carte">+</button>
+          <button type="button" id="zoom-out" aria-label="Réduire la carte">−</button>
+        </div>
+        <div id="map" class="map" aria-label="Carte du secteur pilote"></div>
+        <p class="attribution">Orthophoto 2023 · Métropole de Lyon et CRAIG · Cadastre 2026 · Métropole de Lyon</p>
+        <div class="zone">
+          <button type="button" id="download">Télécharger la zone</button>
+          <p id="zone-status" role="status">Secteur Gilbert Dru · environ 155 × 155 m · 515 ko</p>
+        </div>
+      </div>
+      <aside id="panel" class="panel" aria-label="Fiche">
+        <p>Sélectionnez un site ou une parcelle.</p>
+      </aside>
+    </section>
+    <button type="button" id="setup" class="primary" hidden>Créer les données fictives du pilote</button>
+  </main>
+</body>
+</html>

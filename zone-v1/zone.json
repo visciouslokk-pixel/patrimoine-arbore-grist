@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "nom": "Collège Gilbert Dru | démo cartographique",
+  "adresse": "42 rue Jeanne Hachette, 69003 Lyon",
+  "repereAdresseLongitudeLatitude": [
+    4.863729,
+    45.7532
+  ],
+  "parcelleCandidateAValider": "69383000AZ0239",
+  "empriseLongitudeLatitude": [
+    4.862729,
+    45.7525,
+    4.864729,
+    45.7539
+  ],
+  "orthophoto": {
+    "fichier": "orthophoto.jpg",
+    "projection": "EPSG:3857",
+    "emprise": [
+      541316.5161456844,
+      5740775.492995355,
+      541539.155127271,
+      5740998.849764921
+    ],
+    "largeur": 1536,
+    "hauteur": 1541,
+    "millesime": "été 2023",
+    "resolutionSourceMetres": 0.05,
+    "source": "https://data.grandlyon.com/files/grandlyon/imagerie/ortho2023/ortho/tiff/Vue_ensemble_5cm_CC46/Ortho2023_Dalle_unique_5cm_CC46.tiff",
+    "attribution": "Métropole de Lyon et CRAIG",
+    "licence": "Licence Ouverte 2.0"
+  },
+  "cadastre": {
+    "fichier": "parcelles.geojson",
+    "source": "https://data.grandlyon.com/geoserver/ogc/features/v1/collections/metropole-de-lyon:cad_cadastre.cadparcelle/items?bbox=4.862729%2C45.7525%2C4.864729%2C45.7539&limit=200&f=application%2Fjson",
+    "attribution": "Métropole de Lyon",
+    "licence": "Licence Ouverte 2.0"
+  }
+}
