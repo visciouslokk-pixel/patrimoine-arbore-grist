@@ -1,4 +1,3 @@
-export const DOC_NAME = 'Patrimoine arboré - Pilote terrain';
 export const TABLES = {
   sites: 'PA_Sites',
   parcels: 'PA_Parcelles',
@@ -79,21 +78,19 @@ export function demoData() {
   return structuredClone(demo);
 }
 
-function isBlankPilot(tableIds, name) {
-  return name === DOC_NAME && tableIds.length === 1 && tableIds[0] === 'Table1';
-}
-
-export function createRepository(grist) {
+export function createRepository(grist, allowSetup = false) {
   const doc = grist.docApi;
+  const isBlankPilot = async tables => allowSetup && tables.length === 1 && tables[0] === 'Table1' &&
+    (await doc.fetchTable('Table1')).id.length === 0;
   return {
     async inspect() {
       const tables = await doc.listTables();
       const ready = Object.values(TABLES).every(table => tables.includes(table));
-      const setup = !ready && isBlankPilot(tables, await doc.getDocName());
+      const setup = !ready && await isBlankPilot(tables);
       return {ready, setup};
     },
     async setup() {
-      if (!isBlankPilot(await doc.listTables(), await doc.getDocName())) {
+      if (!await isBlankPilot(await doc.listTables())) {
         throw new Error('L’initialisation est réservée au document pilote vide.');
       }
       const actions = Object.entries(schema).map(([key, columns]) => [

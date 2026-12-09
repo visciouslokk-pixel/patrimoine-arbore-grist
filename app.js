@@ -1,4 +1,4 @@
-import {createRepository, dateInput, demoData, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS, PARCEL} from './model.js';
+import {createRepository, dateInput, demoData, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS, PARCEL} from './model.js?v=2';
 import {contains, createMap, fetchZone, readZone, saveZone} from './cartography.js';
 
 const $ = id => document.getElementById(id);
@@ -560,7 +560,7 @@ async function connect(access) {
 
 let connection = 0;
 if (window.parent !== window && grist) {
-  state.repo = createRepository(grist);
+  state.repo = createRepository(grist, new URL(location.href).searchParams.get('initialiser') === '1');
   grist.onOptions((_options, interaction) => { void connect(interaction?.accessLevel); });
   grist.ready({requiredAccess: 'full'});
   $('setup').addEventListener('click', async () => {
@@ -569,7 +569,7 @@ if (window.parent !== window && grist) {
       await state.repo.setup();
       await connect('full');
     } catch (error) {
-      say('Initialisation refusée. Vérifiez le nom du document et les droits de modification.', true);
+      say('Initialisation refusée. Vérifiez que le document est vide et que le compte peut le modifier.', true);
       console.error(error);
     } finally {
       $('setup').disabled = false;

@@ -4,7 +4,7 @@ Pilote tactile sur données métier fictives. L’orthophoto et les parcelles so
 
 ## Installation du pilote
 
-Publier le contenu du dépôt avec GitHub Pages et ouvrir l’URL depuis un widget personnalisé dans un document Grist vide nommé **Patrimoine arboré - Pilote terrain**. Le widget demande l’accès complet au document pilote pour lire ses tables et enregistrer les saisies. Cliquer sur **Créer les données fictives du pilote**. Cette initialisation est réservée au document vide portant exactement ce nom.
+Publier le contenu du dépôt avec GitHub Pages et ouvrir l’URL avec le paramètre `?initialiser=1` depuis un widget personnalisé dans un document Grist vide. Le widget demande l’accès complet au document pilote pour lire ses tables et enregistrer les saisies. Cliquer sur **Créer les données fictives du pilote**. L’initialisation exige que le document contienne uniquement la table par défaut vide `Table1`.
 
 L’ouverture directe depuis GitHub Pages présente la démonstration en lecture. Les écritures s’effectuent dans Grist sous les droits du compte actif. Le bouton **Actualiser** relit les tables partagées. Les pièces jointes restent dans la colonne `Photo` de la table Grist native.
 
