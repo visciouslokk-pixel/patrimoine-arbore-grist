@@ -16,9 +16,10 @@ function prepareTranscription(record) {
 }
 
 export function prepareSnapshot(registry, inventory) {
-  const sites = registry.filter(row => row.Nom_College || row.Adresse || row.Code_GIMA).map(row => ({
-    id: row.id, Nom: row.Nom_College || row.Site || row.Code_GIMA || 'Site',
-    Adresse: row.Adresse || '', Commune: '', Code_GIMA: row.Code_GIMA || '',
+  const clean = value => String(value ?? '').trim();
+  const sites = registry.filter(row => [row.Nom_College, row.Adresse, row.Code_GIMA].some(clean)).map(row => ({
+    id: row.id, Nom: clean(row.Nom_College) || clean(row.Site) || clean(row.Code_GIMA) || 'Site',
+    Adresse: clean(row.Adresse), Commune: '', Code_GIMA: clean(row.Code_GIMA),
   }));
   const byCode = new Map();
   const byName = new Map();
@@ -40,11 +41,11 @@ export function prepareSnapshot(registry, inventory) {
     const distinct = sameCode.length ? sameCode : sameAddress;
     let site = distinct.length === 1 ? distinct[0] : null;
     if (!site) {
-      const key = JSON.stringify([row.N_de_reference || '', row.Nom_college || '', row.Adresse || '', row.Site || '']);
+      const key = JSON.stringify([row.N_de_reference, row.Nom_college, row.Adresse, row.Site].map(clean));
       site = grouped.get(key);
       if (!site) {
-        site = {id: 'inventaire-' + row.id, Nom: row.Nom_college || row.Site || 'Végétaux sans site renseigné',
-          Adresse: row.Adresse || '', Commune: '', Code_GIMA: row.N_de_reference || '', unresolved: true};
+        site = {id: 'inventaire-' + row.id, Nom: clean(row.Nom_college) || clean(row.Site) || 'Végétaux sans site renseigné',
+          Adresse: clean(row.Adresse), Commune: '', Code_GIMA: clean(row.N_de_reference), unresolved: true};
         grouped.set(key, site);
         sites.push(site);
       }

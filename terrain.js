@@ -1,7 +1,7 @@
 import {createRepository, dateInput, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS} from './model.js';
 import {contains} from './cartography.js';
 import {createMetropoleMap, downloadMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js';
-import {IMPORT_TABLES, prepareSnapshot} from './snapshot.js';
+import {IMPORT_TABLES, prepareSnapshot} from './snapshot.js?v=4';
 
 const $ = id => document.getElementById(id);
 const state = {
@@ -179,6 +179,7 @@ function searchSites(query) {
   const searchText = value => normalize(value).replace(/[^a-z0-9 ]/g, ' ');
   const normalized = searchText(query);
   const words = normalized.split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
   return state.data.sites.filter(site => {
     const text = searchText([site.Nom, site.Adresse, site.Commune, site.Code_GIMA,
       ...siteParcels(site.id).map(parcel => parcel.Reference)].join(' '));
@@ -305,9 +306,12 @@ function renderSite(panel, site, plants) {
     if (!state.parcel) {
       if (!state.data.sites.length) panel.append(element('p', 'Recherchez une adresse pour la localiser.'));
       else {
-        panel.append(element('p', state.data.sites.length + ' sites · ' + state.data.plants.length + ' végétaux', 'muted'));
+        const registered = state.data.sites.filter(candidate => !candidate.unresolved).length;
+        panel.append(element('p', registered + ' sites · ' + state.data.plants.length + ' végétaux', 'muted'));
         const sorted = [...state.data.sites].sort((a, b) => a.Nom.localeCompare(b.Nom, 'fr'));
-        for (const candidate of sorted.slice(0, 7)) {
+        const shown = [...sorted.filter(candidate => !candidate.unresolved).slice(0, 7),
+          ...sorted.filter(candidate => candidate.unresolved)];
+        for (const candidate of shown) {
           panel.append(resultButton(candidate.Nom, candidate.Adresse || candidate.Commune, () => showSite(candidate)));
         }
       }
