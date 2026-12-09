@@ -50,6 +50,10 @@ function say(message = '', error = false) {
   $('notice').className = error ? 'error' : '';
 }
 
+function reveal(id) {
+  if (matchMedia('(max-width: 710px)').matches) $(id).scrollIntoView({block: 'nearest'});
+}
+
 function zoneStatus(message) {
   $('zone-status').textContent = message;
 }
@@ -130,6 +134,7 @@ async function showSite(site, feature = null) {
   $('results').hidden = true;
   say();
   render();
+  reveal('map');
   const knownPoints = site && (parseXY(site.Localisation_XY_) || sitePlants(site.id).some(plant => parseXY(plant.Localisation_XY_)));
   if (feature || knownPoints || !site?.Adresse) focusSite();
   else say('Adresse connue dans Grist. Utilisez « Localiser l’adresse » pour la situer sur la carte.');
@@ -158,6 +163,7 @@ function showAddress(hit) {
   say();
   render();
   focusSite();
+  reveal('map');
 }
 
 function showPlant(id) {
@@ -215,6 +221,7 @@ function showSearchResults(sites, hits = [], parcels = []) {
   }
   for (const hit of hits) result.append(resultButton(hit.label, 'Localiser sur la carte', () => showAddress(hit)));
   if (!result.children.length) result.append(element('p', 'Aucun résultat trouvé. Essayez la rue et la commune.'));
+  reveal('results');
 }
 
 function parcelCommune(value) {

@@ -8,7 +8,7 @@ main { max-width: 1540px; }
 }
 #search { grid-area: search; }
 #search details { margin: .1rem 0 0; }
-.cartography { grid-area: map; }
+.cartography { grid-area: map; position: sticky; top: .5rem; }
 .right-pane { grid-area: info; min-width: 0; }
 .right-pane > :first-child { margin-top: 0; }
 .cartography .map { min-height: clamp(20rem, 63vh, 42rem); z-index: 0; }
@@ -20,7 +20,8 @@ main { max-width: 1540px; }
 .row { white-space: normal; overflow-wrap: anywhere; }
 .leaflet-container a { color: #234738; }
 @media (max-width: 710px) {
-  .workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'search' 'info' 'map'; }
+  .workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'search' 'map' 'info'; }
+  .cartography { position: static; }
   .cartography .map { min-height: clamp(15rem, 48vh, 29rem); }
   .results { max-height: 42vh; }
   .leaflet-control-attribution { font-size: .65rem; }
