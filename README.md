@@ -34,6 +34,16 @@ Le fichier `grist-plugin-api.js` provient du [SDK de widgets Grist](https://docs
 
 ## Recette
 
+### Vérifié le 9 décembre 2026 dans Grist Grand Lyon, sur ordinateur
+
+- L’adresse publique affiche deux fiches du jeu d’essai. La référence cadastrale complète donne accès à son contour et à la fiche associée.
+- L’annulation d’une pose laisse deux végétaux. L’enregistrement de la pose suivante crée une seule ligne, visible après rechargement. Une mesure à zéro est acceptée.
+- Une correction de la hauteur aboutit. Dans deux onglets du même compte, la seconde correction d’une fiche ouverte avant la première est refusée et affiche la hauteur enregistrée par la première.
+- Deux passages restent visibles après rechargement. Le widget indique que la carte est relue depuis IndexedDB.
+- Un test de l’adaptateur avec une API simulée réconcilie une réponse perdue après création et retrouve la même ligne avec la même tentative.
+
+### À vérifier sur la tablette et avec les profils réels
+
 Sur tablette, ouvrir le widget connecté, rechercher l’adresse et la parcelle, puis enregistrer un végétal depuis son point sur la carte. Annuler une seconde pose et vérifier le nombre de lignes. Ajouter deux passages, modifier un végétal et comparer la fiche depuis deux comptes autorisés. Télécharger la zone, fermer Grist, rouvrir au même cadrage et vérifier le statut de lecture locale et les requêtes. En cas de stockage indisponible, la version en ligne reste accessible.
 
 Le pilote utilise son propre modèle. Le raccordement au document métier nécessite une copie de travail, la vérification des droits et des pièces jointes, le branchement des référentiels réels et une validation des correspondances parcellaires. Pour retirer le pilote, retirer le widget de ce document d’essai.
