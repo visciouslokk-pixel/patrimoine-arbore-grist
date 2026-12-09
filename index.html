@@ -7,7 +7,7 @@
   <meta name="color-scheme" content="light">
   <title>Patrimoine arboré</title>
   <link rel="stylesheet" href="./vendor/leaflet.css">
-  <link rel="stylesheet" href="./terrain.css?v=5">
+  <link rel="stylesheet" href="./terrain.css?v=6">
   <script defer src="./vendor/leaflet.js"></script>
   <script defer src="./grist-plugin-api.js"></script>
   <script type="module" src="./terrain.js?v=5"></script>
@@ -37,20 +37,20 @@
         </details>
       </form>
       <div class="cartography">
+        <div class="zone">
+          <button type="button" id="download">Télécharger la carte · 31 Mo</button>
+          <p id="zone-status" role="status">Métropole de Lyon · données cartographiques et adresses</p>
+        </div>
         <div class="toolbar">
           <button type="button" id="cadastre" aria-pressed="false">Cadastre</button>
           <button type="button" id="center">Cadrer</button>
-          <button type="button" id="detail" aria-pressed="false" hidden>Vue détaillée en ligne</button>
+          <button type="button" id="detail" aria-pressed="false" hidden>Détail en ligne</button>
           <div class="zoom">
             <button type="button" id="zoom-in" aria-label="Agrandir la carte">+</button>
             <button type="button" id="zoom-out" aria-label="Réduire la carte">−</button>
           </div>
         </div>
         <div id="map" class="map" aria-label="Carte de la Métropole de Lyon"></div>
-        <div class="zone">
-          <button type="button" id="download">Télécharger la carte · 31 Mo</button>
-          <p id="zone-status" role="status">Métropole de Lyon · données cartographiques et adresses</p>
-        </div>
       </div>
       <aside class="right-pane" aria-label="Résultats et fiche">
         <p id="notice" role="status" aria-live="polite"></p>

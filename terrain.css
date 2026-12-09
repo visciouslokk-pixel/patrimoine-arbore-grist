@@ -15,7 +15,7 @@ main { max-width: 1540px; }
 .toolbar { border-bottom: 1px solid var(--stroke); }
 .zoom { display: flex; gap: .35rem; margin-left: auto; }
 .zoom button { min-width: 44px; }
-.zone { border-top: 1px solid var(--stroke); }
+.zone { border-bottom: 1px solid var(--stroke); }
 .results { max-height: 55vh; overflow: auto; }
 .row { white-space: normal; overflow-wrap: anywhere; }
 .leaflet-container a { color: #234738; }
