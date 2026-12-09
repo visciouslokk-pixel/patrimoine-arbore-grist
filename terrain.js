@@ -1,13 +1,22 @@
-import {createRepository, dateInput, demoData, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS, PARCEL} from './model.js?v=2';
-import {contains, createMap, fetchZone, readZone, saveZone} from './cartography.js';
+import {createRepository, dateInput, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS} from './model.js';
+import {contains} from './cartography.js';
+import {createMetropoleMap, downloadMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js';
+import {IMPORT_TABLES, prepareSnapshot} from './snapshot.js';
 
 const $ = id => document.getElementById(id);
 const state = {
-  data: demoData(), repo: null, connected: false, zone: null, local: false, site: null,
-  parcel: null, plant: null, mode: 'site', draft: null, armed: false, cadastre: true,
+  data: {sites: [], plants: [], parcels: [], links: [], visits: []},
+  repo: null, connected: false, snapshot: false, bundle: null, detail: false, site: null,
+  parcel: null, currentFeature: null, features: [], shownFeatures: [], publicAddress: null,
+  plant: null, mode: 'site', draft: null, armed: false, cadastre: false,
 };
 const grist = window.grist;
-const map = createMap($('map'), {
+let lastViewport;
+let parcelTimer;
+let parcelRequest;
+let searchRequest;
+let downloadRequest;
+const map = createMetropoleMap($('map'), {
   onPoint(point) {
     if (!state.draft) return;
     state.armed = false;
@@ -17,13 +26,10 @@ const map = createMap($('map'), {
     render();
   },
   onPlant: showPlant,
-  onParcel(parcel) {
-    if (state.draft) return;
-    state.parcel = parcel;
-    render();
-  },
+  onParcel(feature) { if (!state.draft) showParcel(feature); },
+  onBounds(bounds, zoom) { lastViewport = {bounds, zoom}; scheduleParcels(); },
+  onStatus: zoneStatus,
 });
-let zoneLoad;
 
 function element(tag, value = '', className = '') {
   const node = document.createElement(tag);
@@ -48,22 +54,30 @@ function zoneStatus(message) {
   $('zone-status').textContent = message;
 }
 
-async function openZone() {
-  if (state.zone) return state.zone;
-  if (!zoneLoad) {
-    zoneLoad = (async () => {
-      state.zone = await readZone().catch(() => null);
-      state.local = Boolean(state.zone);
-      if (!state.zone) state.zone = await fetchZone(AbortSignal.timeout(20000));
-      zoneStatus(state.local ? 'Zone lue sur cet appareil · orthophoto 2023' : 'Zone en ligne · environ 155 × 155 m · 515 ko');
-      render();
-      return state.zone;
-    })().catch(error => {
-      zoneStatus('Zone indisponible. Réessayez depuis la carte lorsque la connexion revient.');
-      throw error;
-    }).finally(() => { zoneLoad = null; });
+function scheduleParcels() {
+  clearTimeout(parcelTimer);
+  parcelRequest?.abort();
+  if (!state.cadastre || !lastViewport || lastViewport.zoom < 16) {
+    state.features = [];
+    return;
   }
-  return zoneLoad;
+  parcelTimer = setTimeout(async () => {
+    const controller = new AbortController();
+    parcelRequest = controller;
+    try {
+      state.features = await parcelsIn(lastViewport.bounds, AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]));
+      renderMap();
+    } catch (error) {
+      if (!controller.signal.aborted) say('Le cadastre détaillé est momentanément indisponible.', true);
+    }
+  }, 250);
+}
+
+function mapStatus() {
+  $('download').textContent = state.bundle ? 'Vérifier la mise à jour' : 'Télécharger la carte · 31 Mo';
+  $('detail').hidden = !state.bundle;
+  zoneStatus(state.bundle ? (state.detail ? 'Orthophoto détaillée en ligne' : 'Carte de la Métropole lue sur cet appareil') :
+    'Orthophoto métropolitaine en ligne · téléchargez-la pour réutiliser le fond');
 }
 
 function backToSite() {
@@ -82,36 +96,68 @@ function mayNavigate() {
   return false;
 }
 
-function showSearch() {
-  if (!mayNavigate()) return;
-  $('welcome').hidden = true;
-  $('search').hidden = false;
-  $('query').focus();
-}
-
 function siteParcels(siteId) {
   const keys = state.data.links.filter(link => link.Site === siteId).map(link => link.Parcelle);
   return state.data.parcels.filter(parcel => keys.includes(parcel.id));
 }
 
 function findParcel(reference) {
-  return state.zone?.parcels.features.find(item => item.properties.identifiant === reference);
+  return state.currentFeature?.properties.identifiant === reference ? state.currentFeature :
+    state.features.find(item => item.properties.identifiant === reference);
 }
 
-function showSite(site, reference) {
+function sitePlants(site = state.site) {
+  return state.data.plants.filter(plant => plant.Site === site);
+}
+
+function focusSite() {
+  const site = state.data.sites.find(row => row.id === state.site);
+  const points = [state.publicAddress?.point, parseXY(site?.Localisation_XY_),
+    ...sitePlants().map(plant => parseXY(plant.Localisation_XY_))].filter(Boolean);
+  map.center(points, state.currentFeature);
+}
+
+async function showSite(site, feature = null) {
   if (!mayNavigate()) return;
   state.site = site?.id ?? null;
-  state.parcel = reference ?? (site ? siteParcels(site.id)[0]?.Reference : null);
+  state.publicAddress = null;
+  state.currentFeature = feature;
+  state.shownFeatures = [];
+  state.parcel = feature?.properties.identifiant ?? (site ? siteParcels(site.id)[0]?.Reference : null);
+  if (feature) enableCadastre();
   state.plant = null;
   state.mode = 'site';
-  $('welcome').hidden = true;
-  $('search').hidden = false;
-  $('workspace').hidden = false;
   $('results').hidden = true;
   say();
   render();
-  map.center();
-  void openZone().catch(() => {});
+  const knownPoints = site && (parseXY(site.Localisation_XY_) || sitePlants(site.id).some(plant => parseXY(plant.Localisation_XY_)));
+  if (feature || knownPoints || !site?.Adresse) focusSite();
+  else say('Adresse connue dans Grist. Utilisez « Localiser l’adresse » pour la situer sur la carte.');
+}
+
+function enableCadastre() {
+  state.cadastre = true;
+  $('cadastre').setAttribute('aria-pressed', 'true');
+}
+
+function showParcel(feature) {
+  if (!mayNavigate()) return;
+  void showSite(null, feature);
+}
+
+function showAddress(hit) {
+  if (!mayNavigate()) return;
+  state.publicAddress = hit;
+  state.site = null;
+  state.parcel = null;
+  state.currentFeature = null;
+  state.shownFeatures = [];
+  state.plant = null;
+  state.mode = 'site';
+  $('results').hidden = true;
+  say();
+  render();
+  focusSite();
 }
 
 function showPlant(id) {
@@ -119,6 +165,8 @@ function showPlant(id) {
   state.plant = id;
   state.mode = 'plant';
   render();
+  const point = parseXY(state.data.plants.find(plant => plant.id === id)?.Localisation_XY_);
+  if (point) map.center([point]);
 }
 
 function resultButton(title, subtitle, handler) {
@@ -128,39 +176,21 @@ function resultButton(title, subtitle, handler) {
 }
 
 function searchSites(query) {
-  const normalized = normalize(query);
+  const searchText = value => normalize(value).replace(/[^a-z0-9 ]/g, ' ');
+  const normalized = searchText(query);
   const words = normalized.split(/\s+/).filter(Boolean);
   return state.data.sites.filter(site => {
-    const text = normalize([site.Nom, site.Adresse, site.Commune, site.Code_GIMA,
+    const text = searchText([site.Nom, site.Adresse, site.Commune, site.Code_GIMA,
       ...siteParcels(site.id).map(parcel => parcel.Reference)].join(' '));
     return words.every(word => text.includes(word));
   });
 }
 
-function parcelMatches(properties, query, details) {
-  if (details) {
-    const commune = normalize(details.get('commune'));
-    const prefix = normalize(details.get('prefixe'));
-    const section = normalize(details.get('section'));
-    const number = normalize(details.get('numero'));
-    return (!commune || commune === properties.insee || ['lyon 3e', 'lyon 3', 'lyon'].includes(commune)) &&
-      (!prefix || prefix.padStart(3, '0') === properties.prefixe) &&
-      (!section || section === properties.section.toLowerCase()) &&
-      (!number || number.padStart(4, '0') === properties.numero.padStart(4, '0'));
-  }
-  const compact = normalize(query).replace(/\s+/g, '');
-  if (compact.length === 14) return compact === properties.identifiant.toLowerCase();
-  const partial = compact.match(/^([a-z0-9]{2})(\d{1,4})$/);
-  return Boolean(partial && partial[1] === properties.section.toLowerCase() &&
-    partial[2].padStart(4, '0') === properties.numero.padStart(4, '0'));
-}
-
-function showSearchResults(query, details = null) {
+function showSearchResults(sites, hits = [], parcels = []) {
   const result = $('results');
   result.replaceChildren();
   result.hidden = false;
   const groups = new Map();
-  const sites = details ? [] : searchSites(query);
   for (const site of sites) {
     const address = [site.Adresse, site.Commune].filter(Boolean).join(' · ');
     const key = site.Adresse ? normalize(address) : 'site-' + site.id;
@@ -172,18 +202,85 @@ function showSearchResults(query, details = null) {
     }
     groups.get(key).append(resultButton(site.Nom, site.Code_GIMA || 'Code GIMA absent', () => showSite(site)));
   }
-  const parcels = state.zone?.parcels.features.filter(feature => parcelMatches(feature.properties, query, details)) ?? [];
-  for (const {properties} of parcels) {
+  for (const feature of parcels) {
+    const {properties} = feature;
     const reference = properties.identifiant;
     const linked = state.data.sites.filter(site => siteParcels(site.id).some(parcel => parcel.Reference === reference));
     const group = element('section', '', 'result-group');
     group.append(element('h3', 'Parcelle ' + reference));
-    group.append(resultButton('Voir le contour', 'Commune ' + properties.insee, () => showSite(null, reference)));
-    if (!linked.length) group.append(element('p', 'Aucun site lié dans le pilote.', 'muted'));
-    for (const site of linked) group.append(resultButton(site.Nom, site.Adresse || site.Commune, () => showSite(site, reference)));
+    group.append(resultButton('Voir le contour', 'Commune ' + properties.insee, () => showParcel(feature)));
+    for (const site of linked) group.append(resultButton(site.Nom, site.Adresse || site.Commune, () => showSite(site, feature)));
     result.append(group);
   }
-  if (!result.children.length) result.append(element('p', 'Aucun résultat dans les données du pilote.'));
+  for (const hit of hits) result.append(resultButton(hit.label, 'Localiser sur la carte', () => showAddress(hit)));
+  if (!result.children.length) result.append(element('p', 'Aucun résultat trouvé. Essayez la rue et la commune.'));
+}
+
+function parcelCommune(value) {
+  const key = normalize(value).replace(/\b(arrondissement|arr|eme|e)\b/g, '').replace(/(?<=\d)e\b/g, '').trim();
+  const lyon = key.match(/^lyon\s+([1-9])$/);
+  if (lyon) return '6938' + lyon[1];
+  if (/^\d{5}$/.test(key)) return key;
+  const match = cityCodes.get(key);
+  return match?.length === 1 ? match[0] : '';
+}
+
+const cityCodes = new Map();
+async function loadCities() {
+  const response = await fetch('./metropole/communes.json', {credentials: 'omit'});
+  const rows = await response.json();
+  for (const [label, code] of rows) {
+    const key = normalize(label).replace(/-/g, ' ');
+    if (!cityCodes.has(key)) cityCodes.set(key, []);
+    cityCodes.get(key).push(code);
+  }
+}
+
+async function search(event) {
+  event.preventDefault();
+  if (!mayNavigate()) return;
+  searchRequest?.abort();
+  const controller = new AbortController();
+  searchRequest = controller;
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(14000)]);
+  const detailed = event.submitter?.value === 'cadastre';
+  const query = $('query').value.trim();
+  const compact = query.replace(/\s+/g, '').toUpperCase();
+  const exact = /^\d{8}[A-Z0-9]{2}\d{4}$/.test(compact);
+  if (!detailed && !query) {
+    $('results').hidden = true;
+    say('Saisissez un nom, une adresse ou une référence cadastrale.');
+    return;
+  }
+  const sites = detailed ? [] : searchSites(query);
+  say();
+  if (sites.length && !exact) { showSearchResults(sites); return; }
+  say('Recherche en cours…');
+  try {
+    let hits = [];
+    let parcels = [];
+    if (exact) parcels = await findParcels(compact, null, signal);
+    else if (detailed) {
+      const inputs = new FormData($('search'));
+      const commune = parcelCommune(inputs.get('commune').replace(/-/g, ' '));
+      const section = inputs.get('section').trim().toUpperCase();
+      const number = inputs.get('numero').trim();
+      if (!commune || !section || !number) {
+        say('Indiquez le code INSEE ou la commune, la section et le numéro.', true);
+        return;
+      }
+      parcels = await findParcels(null, {commune, section, number, prefix: inputs.get('prefixe').trim()}, signal);
+    } else hits = await findAddresses(query, state.bundle, signal);
+    if (controller.signal.aborted) return;
+    say();
+    showSearchResults(sites, hits, parcels);
+    state.shownFeatures = parcels;
+    if (parcels.length) enableCadastre();
+    renderMap();
+    if (parcels.length === 1) map.center([], parcels[0]);
+  } catch {
+    if (!controller.signal.aborted) say('La recherche en ligne est indisponible. Réessayez ou recherchez un site de l’inventaire.', true);
+  }
 }
 
 function kv(list, label, value, fallback = '—') {
@@ -194,14 +291,33 @@ function kv(list, label, value, fallback = '—') {
 
 function renderSite(panel, site, plants) {
   if (!site) {
-    panel.append(element('h2', state.parcel ? 'Parcelle ' + state.parcel : 'Carte du pilote'));
+    if (state.publicAddress) {
+      panel.append(element('h2', state.publicAddress.label));
+      panel.append(element('p', 'Repère d’adresse', 'muted'));
+      panel.append(button('Voir les parcelles autour', () => {
+        enableCadastre();
+        scheduleParcels();
+        renderMap();
+      }));
+      return;
+    }
+    panel.append(element('h2', state.parcel ? 'Parcelle ' + state.parcel : 'Sites de l’inventaire'));
     if (!state.parcel) {
-      panel.append(element('p', 'Sélectionnez un site ou une parcelle.'));
+      if (!state.data.sites.length) panel.append(element('p', 'Recherchez une adresse pour la localiser.'));
+      else {
+        panel.append(element('p', state.data.sites.length + ' sites · ' + state.data.plants.length + ' végétaux', 'muted'));
+        const sorted = [...state.data.sites].sort((a, b) => a.Nom.localeCompare(b.Nom, 'fr'));
+        for (const candidate of sorted.slice(0, 7)) {
+          panel.append(resultButton(candidate.Nom, candidate.Adresse || candidate.Commune, () => showSite(candidate)));
+        }
+      }
       return;
     }
     const linked = state.data.sites.filter(candidate => siteParcels(candidate.id).some(parcel => parcel.Reference === state.parcel));
-    if (!linked.length) panel.append(element('p', 'Aucun site lié dans ce document pilote.'));
-    for (const candidate of linked) panel.append(resultButton(candidate.Nom, candidate.Adresse, () => showSite(candidate, state.parcel)));
+    if (!linked.length) panel.append(element('p', 'Aucun site rattaché à cette référence.'));
+    for (const candidate of linked) {
+      panel.append(resultButton(candidate.Nom, candidate.Adresse, () => showSite(candidate, state.currentFeature)));
+    }
     return;
   }
   panel.append(element('h2', site.Nom));
@@ -209,20 +325,44 @@ function renderSite(panel, site, plants) {
   const linked = siteParcels(site.id);
   const parcelButtons = element('div', '', 'actions');
   if (linked.length) {
-    for (const parcel of linked) parcelButtons.append(button(parcel.Reference, () => {
-      state.parcel = parcel.Reference;
-      render();
+    for (const parcel of linked) parcelButtons.append(button(parcel.Reference, async () => {
+      try {
+        const [feature] = await findParcels(parcel.Reference, null, AbortSignal.timeout(12000));
+        if (feature) await showSite(site, feature);
+        else say('Ce contour cadastral est introuvable.', true);
+      } catch {
+        say('Le contour cadastral est momentanément indisponible.', true);
+      }
     }, state.parcel === parcel.Reference ? 'selection' : ''));
     panel.append(parcelButtons);
   } else panel.append(element('p', 'Aucun contour cadastral associé à ce site.', 'muted'));
   if (state.parcel && !linked.some(parcel => parcel.Reference === state.parcel)) {
     panel.append(element('p', 'Parcelle consultée · ' + state.parcel, 'muted'));
   }
-  if (!parseXY(site.Localisation_XY_) && !linked.length) panel.append(element('p', 'Ce site n’a pas de repère cartographique.', 'muted'));
   const actionBar = element('div', '', 'actions');
-  if (state.connected) {
+  if (site.Adresse && !plants.some(plant => parseXY(plant.Localisation_XY_)) && !parseXY(site.Localisation_XY_)) {
+    actionBar.append(button('Localiser l’adresse', async () => {
+      say('Recherche de l’adresse…');
+      try {
+        const hits = await findAddresses(site.Adresse, state.bundle, AbortSignal.timeout(12000));
+        if (state.site !== site.id) return;
+        if (!hits.length) { say('Aucun repère trouvé pour cette adresse. Ajoutez la commune au champ de recherche.'); return; }
+        say('Choisissez le repère d’adresse à afficher.');
+        $('results').replaceChildren(...hits.map(hit => resultButton(hit.label, 'Afficher ce repère', () => {
+          state.publicAddress = hit;
+          $('results').hidden = true;
+          say();
+          render();
+          focusSite();
+        })));
+        $('results').hidden = false;
+      } catch { say('La recherche d’adresses est momentanément indisponible.', true); }
+    }));
+  }
+  if (state.connected && !state.snapshot) {
     const add = button('Ajouter un végétal', () => startPlant(), 'primary');
-    add.disabled = !state.zone || (!parseXY(site.Localisation_XY_) && !linked.length);
+    add.disabled = !parseXY(site.Localisation_XY_) && !state.publicAddress && !linked.length &&
+      !plants.some(plant => parseXY(plant.Localisation_XY_));
     actionBar.append(add, button('Ajouter un passage', startVisit));
   }
   if (state.connected) actionBar.append(button('Actualiser', refresh));
@@ -231,6 +371,7 @@ function renderSite(panel, site, plants) {
   for (const plant of plants) {
     panel.append(resultButton(plantLabel(plant), parseXY(plant.Localisation_XY_) ? 'Voir la fiche' : 'Position à compléter', () => showPlant(plant.id)));
   }
+  if (state.snapshot) return;
   panel.append(element('h3', 'Passages'));
   const visits = state.data.visits.filter(visit => visit.Site === site.id).sort((a, b) => b.Date - a.Date || b.id - a.id);
   if (!visits.length) panel.append(element('p', 'Aucun passage enregistré.', 'muted'));
@@ -244,7 +385,8 @@ function renderSite(panel, site, plants) {
 }
 
 function plantLabel(plant) {
-  return [plant.Type || 'Type à renseigner', plant.Genre_espece, 'n° ' + plant.id].filter(Boolean).join(' · ');
+  return [plant.Type || 'Type à renseigner', plant.Genre_espece, plant.Repere || 'n° ' + (plant.Numero || plant.id)]
+    .filter(Boolean).join(' · ');
 }
 
 function renderPlant(panel, plant) {
@@ -254,11 +396,10 @@ function renderPlant(panel, plant) {
     const [label, kind] = fieldInfo[field];
     kv(list, label, kind === 'date' ? dateInput(plant[field]) : plant[field]);
   }
-  const photos = Array.isArray(plant.Photo) && plant.Photo[0] === 'L' ? plant.Photo.length - 1 : 0;
-  kv(list, 'Photos dans Grist', photos);
+  if (plant.Unite) kv(list, 'Unité', plant.Unite);
+  if (Array.isArray(plant.Photo) && plant.Photo[0] === 'L') kv(list, 'Photos', plant.Photo.length - 1);
   panel.append(list);
-  if (state.connected) panel.append(button('Modifier le végétal', () => startPlant(plant), 'primary'));
-  panel.append(element('p', 'Les pièces jointes se gèrent dans la table Grist PA_Vegetaux.', 'muted'));
+  if (state.connected && !state.snapshot) panel.append(button('Modifier le végétal', () => startPlant(plant), 'primary'));
 }
 
 const fieldInfo = {
@@ -349,7 +490,7 @@ function plantForm(panel, draft) {
     say('Touchez la carte pour corriger la position.');
     render();
   });
-  reposition.disabled = draft.pending || !state.zone;
+  reposition.disabled = draft.pending;
   form.append(reposition);
   fieldset('Description', ['Genre_espece', 'Cultivar', 'Port', 'Plantation', 'Densite']);
   const measured = {Arbre: ['Hauteur', 'Circonference', 'Risque'], Massif: ['Nombre', 'Deperissement']}[draft.fields.Type];
@@ -451,7 +592,7 @@ async function commit(draft, key, write) {
 function render() {
   const panel = $('panel');
   const site = state.data.sites.find(row => row.id === state.site);
-  const plants = state.data.plants.filter(plant => plant.Site === state.site);
+  const plants = sitePlants();
   const plant = plants.find(row => row.id === state.plant);
   const draft = state.draft;
   panel.replaceChildren();
@@ -468,16 +609,33 @@ function render() {
     panel.append(form);
   } else if (state.mode === 'plant' && plant) renderPlant(panel, plant);
   else renderSite(panel, site, plants);
+  renderMap();
+}
+
+function renderMap() {
+  const site = state.data.sites.find(row => row.id === state.site);
+  const parcels = new Map([...state.features, ...state.shownFeatures, state.currentFeature].filter(Boolean)
+    .map(feature => [feature.properties.identifiant, feature]));
   map.render({
-    zone: state.zone, selectedParcel: state.parcel, plants, selectedPlant: state.plant,
-    sitePoint: parseXY(site?.Localisation_XY_), provisional: draft && parseXY(draft.fields.Localisation_XY_),
+    bundle: state.bundle, detail: state.detail, parcels: [...parcels.values()],
+    selectedParcel: state.parcel, plants: sitePlants(), selectedPlant: state.plant,
+    sitePoint: state.publicAddress?.point ?? parseXY(site?.Localisation_XY_),
+    provisional: state.draft && parseXY(state.draft.fields.Localisation_XY_),
     armed: state.armed, cadastre: state.cadastre,
   });
 }
 
+async function loadInventory() {
+  if (!state.snapshot) return state.repo.load();
+  const [inventory, sites] = await Promise.all([
+    state.repo.read(IMPORT_TABLES.inventory), state.repo.read(IMPORT_TABLES.sites),
+  ]);
+  return prepareSnapshot(sites, inventory);
+}
+
 async function refresh() {
   try {
-    state.data = await state.repo.load();
+    state.data = await loadInventory();
     say('Données relues dans Grist.');
     render();
   } catch {
@@ -487,43 +645,55 @@ async function refresh() {
 
 $('home').addEventListener('click', () => {
   if (!mayNavigate()) return;
-  $('welcome').hidden = false;
-  $('search').hidden = true;
-  $('workspace').hidden = true;
+  state.site = null;
+  state.parcel = null;
+  state.currentFeature = null;
+  state.publicAddress = null;
+  state.shownFeatures = [];
+  state.plant = null;
+  state.mode = 'site';
+  searchRequest?.abort();
   $('results').hidden = true;
+  $('query').value = '';
   say();
+  render();
+  focusSite();
 });
-$('start-search').addEventListener('click', showSearch);
-$('start-map').addEventListener('click', () => showSite(state.data.sites[0], PARCEL));
-$('search').addEventListener('submit', async event => {
-  event.preventDefault();
-  if (!mayNavigate()) return;
-  const query = $('query').value;
-  const details = event.submitter?.value === 'cadastre' ? new FormData($('search')) : null;
-  if (details || /\d/.test(query)) await openZone().catch(() => {});
-  showSearchResults(query, details);
-});
+$('search').addEventListener('submit', search);
 $('cadastre').addEventListener('click', () => {
   state.cadastre = !state.cadastre;
   $('cadastre').setAttribute('aria-pressed', String(state.cadastre));
-  render();
+  scheduleParcels();
+  renderMap();
 });
-$('center').addEventListener('click', map.center);
+$('detail').addEventListener('click', () => {
+  state.detail = !state.detail;
+  $('detail').setAttribute('aria-pressed', String(state.detail));
+  renderMap();
+  mapStatus();
+});
+$('center').addEventListener('click', focusSite);
 $('zoom-in').addEventListener('click', () => map.zoom(1.35));
 $('zoom-out').addEventListener('click', () => map.zoom(1 / 1.35));
 $('download').addEventListener('click', async () => {
-  const download = $('download');
-  download.disabled = true;
-  zoneStatus('Préparation et vérification de la zone…');
+  if (downloadRequest) { downloadRequest.abort(); return; }
+  downloadRequest = new AbortController();
+  $('download').textContent = 'Annuler le téléchargement';
+  zoneStatus('Préparation du téléchargement…');
   try {
-    const zone = await openZone();
-    await saveZone(zone);
-    state.local = true;
-    zoneStatus('Zone enregistrée sur cet appareil · orthophoto 2023');
-  } catch {
-    zoneStatus(state.zone ? 'Stockage indisponible · consultation en ligne disponible.' : 'Téléchargement impossible · réessayez avec une connexion.');
+    state.bundle = await downloadMap(downloadRequest.signal, (completed, total) => {
+      zoneStatus('Téléchargement de la carte · ' + Math.floor(100 * completed / total) + ' %');
+    });
+    state.detail = false;
+    $('detail').setAttribute('aria-pressed', 'false');
+    renderMap();
+    mapStatus();
+  } catch (error) {
+    mapStatus();
+    zoneStatus(downloadRequest.signal.aborted ? 'Téléchargement annulé.' :
+      'Carte locale indisponible. Le fond en ligne reste accessible.');
   } finally {
-    download.disabled = false;
+    downloadRequest = null;
   }
 });
 
@@ -532,28 +702,31 @@ async function connect(access) {
   state.connected = false;
   $('setup').hidden = true;
   if (access !== 'full') {
-    $('access').textContent = 'Démonstration · accès Grist requis';
+    $('access').textContent = 'Carte et adresses';
     render();
     return;
   }
   try {
     const status = await state.repo.inspect();
-    const data = status.ready ? await state.repo.load() : null;
+    const snapshot = Object.values(IMPORT_TABLES).every(table => status.tables.includes(table));
+    const data = snapshot ? prepareSnapshot(await state.repo.read(IMPORT_TABLES.sites), await state.repo.read(IMPORT_TABLES.inventory)) :
+      status.ready ? await state.repo.load() : null;
     if (token !== connection) return;
     $('setup').hidden = !status.setup;
-    if (status.ready) {
+    if (data) {
       state.data = data;
       state.connected = true;
-      $('access').textContent = 'Pilote · connecté à Grist';
+      state.snapshot = snapshot;
+      $('access').textContent = snapshot ? 'Inventaire · consultation' : 'Inventaire · Grist';
       say();
     } else {
-      $('access').textContent = 'Pilote à configurer';
-      say(status.setup ? 'Ce document est prêt à recevoir les données fictives.' : 'Ouvrez le widget dans le document Grist pilote.');
+      $('access').textContent = 'Carte et adresses';
+      if (!status.setup) say('Les tables de l’inventaire sont introuvables dans ce document.');
     }
   } catch {
     if (token !== connection) return;
     $('access').textContent = 'Grist indisponible';
-    say('Vérifiez l’accès du widget au document pilote.', true);
+    say('Vérifiez l’accès du widget aux tables Grist.', true);
   }
   render();
 }
@@ -575,5 +748,10 @@ if (window.parent !== window && grist) {
       $('setup').disabled = false;
     }
   });
-} else $('access').textContent = 'Démonstration · données fictives';
+} else $('access').textContent = 'Carte et adresses';
+void savedMap().then(bundle => {
+  if (bundle && !downloadRequest) { state.bundle = bundle; renderMap(); }
+  mapStatus();
+}).catch(mapStatus);
+void loadCities().catch(() => {});
 render();

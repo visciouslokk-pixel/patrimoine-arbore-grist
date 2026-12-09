@@ -48,7 +48,6 @@ small, .muted, .attribution { color: var(--muted); }
 .toolbar, .zone { padding: .55rem; }
 .toolbar button[aria-pressed=true] { background: #e3eedb; border-color: #b7c8ae; }
 .map { min-height: clamp(14rem, 54vh, 35rem); background: #263b32; position: relative; }
-.map svg { display: block; position: absolute; width: 100%; height: 100%; touch-action: none; }
 .map[data-armed=true] { cursor: crosshair; outline: 3px solid #f6be4a; outline-offset: -3px; }
 .attribution { margin: 0; padding: .28rem .55rem; font-size: .73rem; }
 #zone-status { font-size: .82rem; margin: 0; flex: 1 1 9rem; }

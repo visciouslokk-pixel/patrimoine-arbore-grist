@@ -87,7 +87,7 @@ export function createRepository(grist, allowSetup = false) {
       const tables = await doc.listTables();
       const ready = Object.values(TABLES).every(table => tables.includes(table));
       const setup = !ready && await isBlankPilot(tables);
-      return {ready, setup};
+      return {ready, setup, tables};
     },
     async setup() {
       if (!await isBlankPilot(await doc.listTables())) {
@@ -106,6 +106,7 @@ export function createRepository(grist, allowSetup = false) {
         Object.entries(TABLES).map(async ([key, table]) => [key, rows(await doc.fetchTable(table))]),
       ));
     },
+    async read(table) { return rows(await doc.fetchTable(table)); },
     async add(key, fields, requestId) {
       const table = TABLES[key];
       const verify = async () => {

@@ -1,9 +1,9 @@
 {
   "name": "patrimoine-arbore-grist",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node --check app.js && node --check cartography.js && node --check model.js"
+    "check": "node --check terrain.js && node --check metropole.js && node --check cartography.js && node --check snapshot.js && node --check model.js"
   }
 }

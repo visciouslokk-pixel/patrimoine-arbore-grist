@@ -1,0 +1,27 @@
+@import url('./styles.css');
+
+main { max-width: 1540px; }
+.workspace {
+  grid-template-columns: minmax(0, 1.65fr) minmax(17rem, 1fr);
+  grid-template-areas: 'search search' 'map info';
+  align-items: start;
+}
+#search { grid-area: search; }
+#search details { margin: .1rem 0 0; }
+.cartography { grid-area: map; }
+.right-pane { grid-area: info; min-width: 0; }
+.right-pane > :first-child { margin-top: 0; }
+.cartography .map { min-height: clamp(20rem, 63vh, 42rem); z-index: 0; }
+.toolbar { border-bottom: 1px solid var(--stroke); }
+.zoom { display: flex; gap: .35rem; margin-left: auto; }
+.zoom button { min-width: 44px; }
+.zone { border-top: 1px solid var(--stroke); }
+.results { max-height: 55vh; overflow: auto; }
+.row { white-space: normal; overflow-wrap: anywhere; }
+.leaflet-container a { color: #234738; }
+@media (max-width: 710px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'search' 'info' 'map'; }
+  .cartography .map { min-height: clamp(15rem, 48vh, 29rem); }
+  .results { max-height: 42vh; }
+  .leaflet-control-attribution { font-size: .65rem; }
+}

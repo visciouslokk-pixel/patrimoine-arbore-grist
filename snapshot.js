@@ -1,0 +1,59 @@
+import {normalize, parseXY} from './model.js';
+
+export const IMPORT_TABLES = {inventory: 'Inventaire_Patrimoine_Arbore', sites: 'BD_SIPI'};
+const fields = {
+  Type: 'Type', Genre_espece: 'Genre_espece', Cultivar: 'Cultivar', Port: 'Port',
+  Plantation: 'Date_de_plantation', Localisation_XY_: 'Localisation_XY_', Hauteur: 'Si_arbre_hauteur_m_',
+  Circonference: 'Si_arbre_circonference_tronc_cm_', Densite: 'Densite', Nombre: 'Si_massif_nombre',
+  Deperissement: 'Si_massif_pourcentage_de_deperissement', Risque: 'Si_arbre_Risque', Etat: 'Etat_sanitaire',
+  Intervention: 'Intervention_necessaire', Visite: 'Date_suivi_de_visite', Date_intervention: 'Date_d_intervention',
+  Commentaires: 'Commentaires', Unite: 'Unite', Repere: 'N_SIPI', Numero: 'N_vegetal',
+  Photo: 'Photo', Site_original: 'Site', Nom_college: 'Nom_college', N_de_reference: 'N_de_reference',
+};
+
+function prepareTranscription(record) {
+  return Object.fromEntries(Object.entries(fields).map(([field, source]) => [field, record[source]]));
+}
+
+export function prepareSnapshot(registry, inventory) {
+  const sites = registry.filter(row => row.Nom_College || row.Adresse || row.Code_GIMA).map(row => ({
+    id: row.id, Nom: row.Nom_College || row.Site || row.Code_GIMA || 'Site',
+    Adresse: row.Adresse || '', Commune: '', Code_GIMA: row.Code_GIMA || '',
+  }));
+  const byCode = new Map();
+  const byName = new Map();
+  const index = (map, key, site) => {
+    if (!key) return;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(site);
+  };
+  for (const site of sites) {
+    index(byCode, normalize(site.Code_GIMA), site);
+    index(byName, normalize(site.Nom), site);
+  }
+  const grouped = new Map();
+  const plants = [];
+  for (const row of inventory) {
+    const sameCode = byCode.get(normalize(row.N_de_reference)) ?? [];
+    const sameName = byName.get(normalize(row.Nom_college)) ?? [];
+    const sameAddress = sameName.filter(site => normalize(site.Adresse) === normalize(row.Adresse) && site.Adresse);
+    const distinct = sameCode.length ? sameCode : sameAddress;
+    let site = distinct.length === 1 ? distinct[0] : null;
+    if (!site) {
+      const key = JSON.stringify([row.N_de_reference || '', row.Nom_college || '', row.Adresse || '', row.Site || '']);
+      site = grouped.get(key);
+      if (!site) {
+        site = {id: 'inventaire-' + row.id, Nom: row.Nom_college || row.Site || 'Végétaux sans site renseigné',
+          Adresse: row.Adresse || '', Commune: '', Code_GIMA: row.N_de_reference || '', unresolved: true};
+        grouped.set(key, site);
+        sites.push(site);
+      }
+    }
+    const plant = {id: row.id, Site: site.id, ...prepareTranscription(row)};
+    if (!parseXY(plant.Localisation_XY_) && !plant.Localisation_XY_ && row.Latitude && row.Longitude) {
+      plant.Localisation_XY_ = row.Latitude + ',' + row.Longitude;
+    }
+    plants.push(plant);
+  }
+  return {sites, plants, parcels: [], links: [], visits: []};
+}
