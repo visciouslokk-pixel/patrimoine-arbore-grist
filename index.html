@@ -7,10 +7,10 @@
   <meta name="color-scheme" content="light">
   <title>Patrimoine arboré</title>
   <link rel="stylesheet" href="./vendor/leaflet.css">
-  <link rel="stylesheet" href="./terrain.css?v=6">
+  <link rel="stylesheet" href="./terrain.css?v=7">
   <script defer src="./vendor/leaflet.js"></script>
   <script defer src="./grist-plugin-api.js"></script>
-  <script type="module" src="./terrain.js?v=5"></script>
+  <script type="module" src="./terrain.js?v=7"></script>
 </head>
 <body>
   <header class="top">
@@ -36,9 +36,19 @@
           <button type="submit" formnovalidate name="mode" value="cadastre">Chercher la parcelle</button>
         </details>
       </form>
+      <details id="advanced" class="advanced">
+        <summary>Recherche avancée</summary>
+        <form id="filters">
+          <div id="filter-fields"></div>
+          <div class="actions">
+            <button type="submit" class="primary">Filtrer les sites</button>
+            <button type="reset">Effacer les filtres</button>
+          </div>
+        </form>
+      </details>
       <div class="cartography">
         <div class="zone">
-          <button type="button" id="download">Télécharger la carte · 31 Mo</button>
+          <button type="button" id="download">Télécharger la carte HD</button>
           <p id="zone-status" role="status">Métropole de Lyon · données cartographiques et adresses</p>
         </div>
         <div class="toolbar">
@@ -46,6 +56,7 @@
           <button type="button" id="center">Cadrer</button>
           <button type="button" id="detail" aria-pressed="false" hidden>Détail en ligne</button>
           <div class="zoom">
+            <output id="zoom-reading" aria-label="Niveau de zoom"></output>
             <button type="button" id="zoom-in" aria-label="Agrandir la carte">+</button>
             <button type="button" id="zoom-out" aria-label="Réduire la carte">−</button>
           </div>

@@ -1,7 +1,8 @@
 import {createRepository, dateInput, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS} from './model.js';
 import {contains} from './cartography.js';
-import {createMetropoleMap, downloadMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js';
+import {createMetropoleMap, downloadMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js?v=7';
 import {IMPORT_TABLES, prepareSnapshot} from './snapshot.js?v=4';
+import {choices, dates, measurements, filterSites, listChoices} from './filters.js';
 
 const $ = id => document.getElementById(id);
 const state = {
@@ -9,6 +10,7 @@ const state = {
   repo: null, connected: false, snapshot: false, bundle: null, detail: false, site: null,
   parcel: null, currentFeature: null, features: [], shownFeatures: [], publicAddress: null,
   plant: null, mode: 'site', draft: null, armed: false, cadastre: false,
+  filters: null, matches: null, showAllPlants: false,
 };
 const grist = window.grist;
 let lastViewport;
@@ -27,7 +29,14 @@ const map = createMetropoleMap($('map'), {
   },
   onPlant: showPlant,
   onParcel(feature) { if (!state.draft) showParcel(feature); },
-  onBounds(bounds, zoom) { lastViewport = {bounds, zoom}; scheduleParcels(); },
+  onBounds(bounds, zoom) {
+    lastViewport = {bounds, zoom};
+    $('zoom-reading').value = 'Zoom ' + zoom;
+    $('zoom-in').disabled = zoom >= 20;
+    $('zoom-out').disabled = zoom <= 10;
+    if (!downloadRequest) mapStatus();
+    scheduleParcels();
+  },
   onStatus: zoneStatus,
 });
 
@@ -78,10 +87,17 @@ function scheduleParcels() {
 }
 
 function mapStatus() {
-  $('download').textContent = state.bundle ? 'Vérifier la mise à jour' : 'Télécharger la carte · 31 Mo';
+  $('download').textContent = state.bundle?.detail ? 'Vérifier la mise à jour' : state.bundle ?
+    'Télécharger le détail HD' : 'Télécharger la carte HD';
   $('detail').hidden = !state.bundle;
-  zoneStatus(state.bundle ? (state.detail ? 'Orthophoto détaillée en ligne' : 'Carte de la Métropole lue sur cet appareil') :
-    'Orthophoto métropolitaine en ligne · téléchargez-la pour réutiliser le fond');
+  if (!state.bundle) {
+    zoneStatus('Orthophoto métropolitaine en ligne · carte HD téléchargeable');
+    return;
+  }
+  const activeZoom = state.bundle.detail?.manifest.zoom ?? state.bundle.manifest.maxZoom;
+  const label = state.bundle.detail ? 'Carte HD de la Métropole' : 'Carte standard';
+  zoneStatus(state.detail ? 'Orthophoto détaillée en ligne · fond local en secours' :
+    label + ' disponible sur cet appareil' + (lastViewport?.zoom > activeZoom ? ' · image locale agrandie' : ''));
 }
 
 function backToSite() {
@@ -100,6 +116,21 @@ function mayNavigate() {
   return false;
 }
 
+function showInventoryList() {
+  if (!mayNavigate()) return;
+  state.site = null;
+  state.parcel = null;
+  state.currentFeature = null;
+  state.publicAddress = null;
+  state.shownFeatures = [];
+  state.plant = null;
+  state.mode = 'site';
+  searchRequest?.abort();
+  $('results').hidden = true;
+  say();
+  render();
+}
+
 function siteParcels(siteId) {
   const keys = state.data.links.filter(link => link.Site === siteId).map(link => link.Parcelle);
   return state.data.parcels.filter(parcel => keys.includes(parcel.id));
@@ -112,6 +143,11 @@ function findParcel(reference) {
 
 function sitePlants(site = state.site) {
   return state.data.plants.filter(plant => plant.Site === site);
+}
+
+function visiblePlants(site, plants) {
+  const selectedIds = state.matches?.get(site);
+  return selectedIds && !state.showAllPlants ? plants.filter(plant => selectedIds.includes(plant.id)) : plants;
 }
 
 function focusSite() {
@@ -130,6 +166,7 @@ async function showSite(site, feature = null) {
   state.parcel = feature?.properties.identifiant ?? (site ? siteParcels(site.id)[0]?.Reference : null);
   if (feature) enableCadastre();
   state.plant = null;
+  state.showAllPlants = false;
   state.mode = 'site';
   $('results').hidden = true;
   say();
@@ -179,6 +216,79 @@ function resultButton(title, subtitle, handler) {
   const row = button('', handler, 'row');
   row.append(element('strong', title), element('small', subtitle));
   return row;
+}
+
+function filterInput(name, label, type, options) {
+  const wrap = element('label', label);
+  const input = document.createElement(options ? 'select' : 'input');
+  input.name = name;
+  if (options) {
+    for (const [value, text] of [['', 'Tous'], ...options]) {
+      const option = element('option', text);
+      option.value = value;
+      input.append(option);
+    }
+  } else {
+    input.type = type;
+    if (type === 'number') input.step = 'any';
+  }
+  wrap.append(input);
+  return wrap;
+}
+
+function filterGroup(title, inputs, open = false) {
+  const fieldset = element('details');
+  fieldset.open = open;
+  const fields = element('div', '', 'fields');
+  fields.append(...inputs);
+  fieldset.append(element('summary', title), fields);
+  return fieldset;
+}
+
+function buildFilters() {
+  const fields = $('filter-fields');
+  const previous = new FormData($('filters'));
+  const primary = choices.map(([field, label]) => filterInput(field, label, null,
+    listChoices(state.data.plants, field).map(value => [value, value]),
+  ));
+  const dateFields = dates.map(([field, label]) => filterInput(field, label, 'date'));
+  if (!state.snapshot) dateFields.push(filterInput('Passage', 'Passage du site', 'date'));
+  const metricFields = measurements.flatMap(([field, label]) => [
+    filterInput(field + 'Min', label + ' min.', 'number'),
+    filterInput(field + 'Max', label + ' max.', 'number'),
+  ]);
+  const extra = [
+    filterInput('Position', 'Coordonnées', null, [['oui', 'Renseignées'], ['non', 'Absentes ou invalides']]),
+    filterInput('Repere', 'N° de végétal ou SIPI', 'search'),
+    filterInput('Commentaires', 'Commentaire contient', 'search'),
+  ];
+  if (!state.snapshot) extra.push(filterInput('Photo', 'Photos', null, [['oui', 'Avec photos'], ['non', 'Sans photo']]));
+  fields.replaceChildren(
+    filterGroup('Végétal et intervention', primary, true),
+    filterGroup('Dates de plantation, de visite et d’intervention', dateFields, true),
+    filterGroup('Mesures et autres champs', [...metricFields, ...extra]),
+  );
+  for (const [name, value] of previous) {
+    const input = $('filters').elements.namedItem(name);
+    if (input) input.value = value;
+  }
+}
+
+function applyFilters() {
+  const values = Object.fromEntries([...new FormData($('filters'))].map(([key, value]) => [key, value.trim()]));
+  for (const [key, min] of Object.entries(values)) {
+    if (!key.endsWith('Min')) continue;
+    const max = values[key.replace(/Min$/, 'Max')];
+    if (min && max && Number(min) > Number(max)) {
+      say('Vérifiez les bornes de la mesure.', true);
+      return;
+    }
+  }
+  state.filters = Object.values(values).some(Boolean) ? values : null;
+  state.matches = state.filters && filterSites(state.data, state.filters);
+  showInventoryList();
+  $('advanced').open = false;
+  reveal('panel');
 }
 
 function searchSites(query) {
@@ -313,14 +423,24 @@ function renderSite(panel, site, plants) {
     if (!state.parcel) {
       if (!state.data.sites.length) panel.append(element('p', 'Recherchez une adresse pour la localiser.'));
       else {
-        const registered = state.data.sites.filter(candidate => !candidate.unresolved).length;
-        panel.append(element('p', registered + ' sites · ' + state.data.plants.length + ' végétaux', 'muted'));
         const sorted = [...state.data.sites].sort((a, b) => a.Nom.localeCompare(b.Nom, 'fr'));
-        const shown = [...sorted.filter(candidate => !candidate.unresolved).slice(0, 7),
-          ...sorted.filter(candidate => candidate.unresolved)];
+        const shown = sorted.filter(candidate => !state.matches || state.matches.has(candidate.id));
+        const registered = shown.filter(candidate => !candidate.unresolved).length;
+        const totalPlants = state.matches ? [...state.matches.values()].reduce((sum, ids) => sum + ids.length, 0) : state.data.plants.length;
+        panel.append(element('p', registered + ' sites · ' + totalPlants + ' végétaux' +
+          (state.matches ? ' correspondant aux filtres' : ''), 'muted'));
+        if (state.matches) panel.append(button('Voir tous les sites', clearFilters));
+        if (!shown.length) panel.append(element('p', 'Aucun site ne correspond aux filtres.'));
+        const list = element('div', '', 'site-list');
+        list.tabIndex = 0;
+        list.setAttribute('role', 'group');
+        list.setAttribute('aria-label', 'Liste des sites');
         for (const candidate of shown) {
-          panel.append(resultButton(candidate.Nom, candidate.Adresse || candidate.Commune, () => showSite(candidate)));
+          const count = state.matches?.get(candidate.id)?.length;
+          const subtitle = [candidate.Adresse || candidate.Commune, count == null ? '' : count + ' végétaux'].filter(Boolean).join(' · ');
+          list.append(resultButton(candidate.Nom, subtitle, () => showSite(candidate)));
         }
+        if (shown.length) panel.append(list);
       }
       return;
     }
@@ -331,7 +451,7 @@ function renderSite(panel, site, plants) {
     }
     return;
   }
-  panel.append(element('h2', site.Nom));
+  panel.append(button('Retour aux sites', showInventoryList, 'view-back'), element('h2', site.Nom));
   panel.append(element('p', [site.Adresse, site.Commune, site.Code_GIMA].filter(Boolean).join(' · '), 'muted'));
   const linked = siteParcels(site.id);
   const parcelButtons = element('div', '', 'actions');
@@ -378,8 +498,13 @@ function renderSite(panel, site, plants) {
   }
   if (state.connected) actionBar.append(button('Actualiser', refresh));
   panel.append(actionBar);
-  panel.append(element('h3', 'Végétaux (' + plants.length + ')'));
-  for (const plant of plants) {
+  const visible = visiblePlants(site.id, plants);
+  panel.append(element('h3', 'Végétaux (' + visible.length + ')'));
+  if (visible.length !== plants.length) panel.append(button('Voir tous les végétaux du site', () => {
+    state.showAllPlants = true;
+    render();
+  }));
+  for (const plant of visible) {
     panel.append(resultButton(plantLabel(plant), parseXY(plant.Localisation_XY_) ? 'Voir la fiche' : 'Position à compléter', () => showPlant(plant.id)));
   }
   if (state.snapshot) return;
@@ -406,6 +531,10 @@ function renderPlant(panel, plant) {
   for (const field of PLANT_FIELDS) {
     const [label, kind] = fieldInfo[field];
     kv(list, label, kind === 'date' ? dateInput(plant[field]) : plant[field]);
+  }
+  if (state.snapshot && parseXY(plant.Localisation_XY_)) {
+    const position = element('p', 'Position issue de l’inventaire d’origine.', 'muted');
+    panel.append(position);
   }
   if (plant.Unite) kv(list, 'Unité', plant.Unite);
   if (Array.isArray(plant.Photo) && plant.Photo[0] === 'L') kv(list, 'Photos', plant.Photo.length - 1);
@@ -629,7 +758,7 @@ function renderMap() {
     .map(feature => [feature.properties.identifiant, feature]));
   map.render({
     bundle: state.bundle, detail: state.detail, parcels: [...parcels.values()],
-    selectedParcel: state.parcel, plants: sitePlants(), selectedPlant: state.plant,
+    selectedParcel: state.parcel, plants: visiblePlants(state.site, sitePlants()), selectedPlant: state.plant,
     sitePoint: state.publicAddress?.point ?? parseXY(site?.Localisation_XY_),
     provisional: state.draft && parseXY(state.draft.fields.Localisation_XY_),
     armed: state.armed, cadastre: state.cadastre,
@@ -647,6 +776,8 @@ async function loadInventory() {
 async function refresh() {
   try {
     state.data = await loadInventory();
+    if (state.filters) state.matches = filterSites(state.data, state.filters);
+    buildFilters();
     say('Données relues dans Grist.');
     render();
   } catch {
@@ -656,19 +787,23 @@ async function refresh() {
 
 $('home').addEventListener('click', () => {
   if (!mayNavigate()) return;
-  state.site = null;
-  state.parcel = null;
-  state.currentFeature = null;
-  state.publicAddress = null;
-  state.shownFeatures = [];
-  state.plant = null;
-  state.mode = 'site';
-  searchRequest?.abort();
-  $('results').hidden = true;
+  clearFilters();
   $('query').value = '';
-  say();
-  render();
   focusSite();
+});
+function clearFilters() {
+  if (!mayNavigate()) return;
+  $('filters').reset();
+}
+$('filters').addEventListener('submit', event => {
+  event.preventDefault();
+  if (mayNavigate()) applyFilters();
+});
+$('filters').addEventListener('reset', event => {
+  if (!mayNavigate()) { event.preventDefault(); return; }
+  state.filters = null;
+  state.matches = null;
+  showInventoryList();
 });
 $('search').addEventListener('submit', search);
 $('cadastre').addEventListener('click', () => {
@@ -728,6 +863,7 @@ async function connect(access) {
       state.data = data;
       state.connected = true;
       state.snapshot = snapshot;
+      buildFilters();
       $('access').textContent = snapshot ? 'Inventaire · consultation' : 'Inventaire · Grist';
       say();
     } else {

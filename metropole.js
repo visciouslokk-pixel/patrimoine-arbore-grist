@@ -35,17 +35,32 @@ function isComplete(bundle) {
     bundle?.addresses?.size === bundle.manifest.addressBytes;
 }
 
+function completeDetail(detail) {
+  return Boolean(detail?.manifest?.version && detail.manifest.parts.length === detail.parts.length &&
+    detail.manifest.parts.every(([, size], index) => detail.parts[index]?.size === size));
+}
+
 export async function savedMap() {
   const bundle = await storage('readonly', store => store.get(storageKey));
+  if (bundle?.detail && !completeDetail(bundle.detail)) delete bundle.detail;
   return isComplete(bundle) ? bundle : null;
 }
 
 export async function downloadMap(signal, onProgress) {
-  const manifest = await (await request(new URL('manifest.json', assets), signal)).json();
+  const [mainResponse, detailResponse] = await Promise.all([
+    request(new URL('manifest.json', assets), signal),
+    fetch(new URL('detail-17.json', assets), {signal, credentials: 'omit'}),
+  ]);
+  if (!detailResponse.ok && detailResponse.status !== 404) throw new Error('Détail HD indisponible.');
+  const manifest = await mainResponse.json();
+  const detail = detailResponse.ok ? await detailResponse.json() : null;
   const old = await savedMap().catch(() => null);
-  if (old?.manifest.version === manifest.version && old.tiles.size === manifest.tileBytes &&
-      old.addresses.size === manifest.addressBytes) return old;
-  const total = manifest.tileBytes + manifest.addressBytes;
+  const sameBase = old?.manifest.version === manifest.version && old.tiles.size === manifest.tileBytes &&
+    old.addresses.size === manifest.addressBytes;
+  const sameDetail = detail && old?.detail?.manifest.version === detail.version && completeDetail(old.detail);
+  if (sameBase && (!detail || sameDetail)) return old;
+  const total = (sameBase ? 0 : manifest.tileBytes + manifest.addressBytes) +
+    (!detail || sameDetail ? 0 : detail.parts.reduce((sum, [, size]) => sum + size, 0));
   let received = 0;
   async function load(name) {
     const response = await request(new URL(name, assets), signal);
@@ -59,14 +74,40 @@ export async function downloadMap(signal, onProgress) {
       onProgress(received, total);
     }
   }
-  const [tiles, addresses] = await Promise.all([load('ortho.webp.bin'), load('adresses.json.gz')]);
+  const [tiles, addresses] = sameBase ? [old.tiles, old.addresses] : await Promise.all([
+    load('ortho.webp.bin'), load('adresses.json.gz'),
+  ]);
   const bundle = {manifest, tiles, addresses};
-  if (!isComplete(bundle)) throw new Error('Téléchargement incomplet. Réessayez.');
+  if (detail) {
+    const parts = sameDetail ? old.detail.parts : [];
+    if (!sameDetail) {
+      for (const [name] of detail.parts) parts.push(await load(name));
+    }
+    bundle.detail = {manifest: detail, parts};
+  }
+  if (!isComplete(bundle) || (detail && !completeDetail(bundle.detail))) throw new Error('Téléchargement incomplet. Réessayez.');
   signal.throwIfAborted();
   await storage('readwrite', store => store.put(bundle, storageKey));
   const confirmed = await savedMap();
-  if (!confirmed) throw new Error('Impossible de relire la carte enregistrée.');
+  if (!confirmed || (detail && !confirmed.detail)) throw new Error('Impossible de relire la carte enregistrée.');
   return confirmed;
+}
+
+export function localTile(bundle, {z, x, y}) {
+  for (let zoom = z; zoom >= bundle.manifest.minZoom; zoom--) {
+    const ratio = 2 ** (z - zoom);
+    const key = zoom + '/' + Math.floor(x / ratio) + '/' + Math.floor(y / ratio);
+    const high = bundle.detail?.manifest.tiles[key];
+    const base = bundle.manifest.tiles[key];
+    const size = 256 / ratio;
+    const crop = [x % ratio * size, y % ratio * size, size, size];
+    if (high) {
+      const [part, offset, length] = high;
+      return {image: bundle.detail.parts[part].slice(offset, offset + length, 'image/webp'), crop};
+    }
+    if (base) return {image: bundle.tiles.slice(base[0], base[0] + base[1], 'image/webp'), crop};
+  }
+  return null;
 }
 
 let addressFile;
@@ -148,14 +189,15 @@ export function createMetropoleMap(container, {onPoint, onPlant, onParcel, onBou
   });
   const oldAttribution = 'Orthophoto Grand Lyon 2023 · Métropole de Lyon et CRAIG · Licence Ouverte 2.0';
   const online = L.tileLayer.wms('https://imagerie.data.grandlyon.com/geoserver/grandlyon/wms', {
-    layers: 'grandlyon:ortho_2023', format: 'image/jpeg', attribution: oldAttribution, noWrap: true,
-    bounds: region, keepBuffer: 1,
+    layers: 'grandlyon:ortho_2023', format: 'image/png', transparent: true, attribution: oldAttribution,
+    noWrap: true, bounds: region, keepBuffer: 1, zIndex: 220,
   }).addTo(map);
   map.attributionControl.setPrefix(false);
   let offline;
   let selectedBundle;
   let model;
   const parcels = L.geoJSON(null, {
+    attribution: 'Cadastre · Métropole de Lyon · Licence Ouverte 2.0',
     style: feature => ({
       color: feature.properties.identifiant === model?.selectedParcel ? '#44ebff' : '#f7d96c',
       weight: feature.properties.identifiant === model?.selectedParcel ? 3 : 1.1,
@@ -174,9 +216,10 @@ export function createMetropoleMap(container, {onPoint, onPlant, onParcel, onBou
   let lastTileError = 0;
 
   online.on('tileerror', () => {
-    if (!offline && Date.now() - lastTileError > 5000) {
+    if (Date.now() - lastTileError > 5000) {
       lastTileError = Date.now();
-      onStatus('Fond en ligne indisponible. Téléchargez la carte sur une connexion stable.');
+      onStatus(offline ? 'Détail en ligne indisponible · la carte locale reste affichée.' :
+        'Fond en ligne indisponible. Téléchargez la carte sur une connexion stable.');
     }
   });
   map.on('click', event => { if (model?.armed) onPoint([event.latlng.lng, event.latlng.lat]); });
@@ -193,32 +236,34 @@ export function createMetropoleMap(container, {onPoint, onPlant, onParcel, onBou
       offline = null;
       selectedBundle = bundle;
       if (bundle) {
-        const {manifest, tiles} = bundle;
+        const {manifest} = bundle;
         const Tiles = L.GridLayer.extend({
           createTile(coords, done) {
-            const tile = document.createElement('img');
-            tile.alt = '';
-            const range = manifest.tiles[coords.z + '/' + coords.x + '/' + coords.y];
-            if (!range) {
+            const tile = document.createElement('canvas');
+            tile.width = tile.height = 256;
+            const source = localTile(bundle, coords);
+            if (!source) {
               queueMicrotask(() => done(null, tile));
               return tile;
             }
-            const url = URL.createObjectURL(tiles.slice(range[0], range[0] + range[1], 'image/webp'));
-            tile.onload = () => { URL.revokeObjectURL(url); done(null, tile); };
-            tile.onerror = event => { URL.revokeObjectURL(url); done(event, tile); };
-            tile.src = url;
+            const url = URL.createObjectURL(source.image);
+            const image = new Image();
+            image.onload = () => {
+              const context = tile.getContext('2d');
+              context.drawImage(image, ...source.crop, 0, 0, 256, 256);
+              URL.revokeObjectURL(url);
+              done(null, tile);
+            };
+            image.onerror = event => { URL.revokeObjectURL(url); done(event, tile); };
+            image.src = url;
             return tile;
           },
         });
         offline = new Tiles({
-          minZoom: manifest.minZoom, maxNativeZoom: manifest.maxZoom, maxZoom: 20,
-          noWrap: true, bounds: region, attribution: oldAttribution, keepBuffer: 1,
-        });
+          minZoom: manifest.minZoom, maxNativeZoom: bundle.detail?.manifest.zoom ?? manifest.maxZoom, maxZoom: 20,
+          noWrap: true, bounds: region, attribution: oldAttribution, keepBuffer: 1, zIndex: 200,
+        }).addTo(map);
       }
-    }
-    if (offline && map.hasLayer(offline) === detail) {
-      if (detail) offline.remove();
-      else offline.addTo(map);
     }
   }
 
