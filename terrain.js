@@ -1,11 +1,11 @@
 import {createRepository, dateInput, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS} from './model.js';
 import {contains} from './cartography.js';
 import {createMetropoleMap, downloadMap, importMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js?v=10';
-import {IMPORT_TABLES, PHOTO_COLUMN, prepareSnapshot, snapshotPlant} from './snapshot.js?v=7';
+import {IMPORT_TABLES, prepareSnapshot, snapshotPlant} from './snapshot.js?v=7';
 import {choices, dates, measurements, filterSites, listChoices} from './filters.js';
 import {applyPosition, createPositionRepository, isInventoryCopy, POSITIONS} from './positions.js?v=2';
 import {createInventoryCopyRepository} from './inventory-copy.js?v=2';
-import {attachmentIds, createPhotoRepository, nativePhotoLink, photoDownload, STAGING} from './photos.js?v=1';
+import {attachmentIds, createPhotoRepository, nativePhotoLink, photoDownload, STAGING} from './photos.js?v=2';
 
 const $ = id => document.getElementById(id);
 const state = {

@@ -41,6 +41,12 @@ Avec `saisie=1` dans l’URL, **Activer la saisie terrain** ajoute trois colonne
 
 Sur la fiche d’un site du référentiel, **Ajouter un végétal** prépare la pose sur la carte. La validation crée la fiche et le repère. Dans la fiche d’un arbre, **Déclarer l’abattage** retire le point de la carte et de la liste active. La fiche reste consultable dans **Végétaux abattus**. **Annuler la déclaration d’abattage** réintègre le point après validation.
 
+## Photos
+
+`Photos_terrain` est une colonne de pièces jointes de la copie. Ouvrir **Photos** sur la fiche pour charger ses images. **Retirer la photo** enlève uniquement son lien avec la fiche. Pour ajouter depuis Grist, utiliser **Gérer les photos dans Grist**, puis **Actualiser les photos** après le retour au widget. Le bouton d’envoi direct dépend de l’autorisation des requêtes depuis l’hébergement du widget par l’instance.
+
+Pour une reprise, le mode `reprisePhotos=1` permet de préparer une table temporaire de pièces jointes. Le fichier de rattachement relie chaque fiche à des identifiants de fichiers déjà présents dans cette table. Le widget vérifie l’unicité de la correspondance par numéro SIPI, code de site, numéro du végétal et coordonnées, avant d’ajouter les liens. Désactiver le mode de reprise après contrôle des rattachements.
+
 ## Vérification et retour
 
 Vérifier sur la tablette la réouverture au même cadrage après le téléchargement, la recherche d’une adresse extérieure à l’inventaire, le contour d’une parcelle et l’accès à une fiche existante. La persistance dépend du navigateur et du stockage disponible dans l’iframe.

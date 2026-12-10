@@ -109,7 +109,7 @@ export function createPhotoRepository(grist) {
       const ids = new Set();
       const plans = manifest.plants.map(plant => {
         const matching = rowsToUpdate.filter(row => JSON.stringify(sourceKey(row)) === JSON.stringify(plant.key) &&
-          same(legacyIds(row.Photo), plant.original));
+          (row.Photo == null || row.Photo === '' || same(legacyIds(row.Photo), plant.original)));
         if (matching.length !== 1 || ids.has(matching[0].id) || plant.original.length !== plant.attachments.length ||
             !plant.attachments.every(id => staged.has(id))) throw new Error('Une fiche ou un fichier de reprise ne correspond pas à la copie.');
         const record = matching[0];
