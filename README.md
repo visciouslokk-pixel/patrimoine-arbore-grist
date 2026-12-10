@@ -35,6 +35,12 @@ Sur la copie, activer `positions=1` dans l’URL du widget, puis **Préparer les
 
 Dans la fiche du végétal, **Déplacer ce point** prépare la pose sur le fond Grand Lyon. Le repère jaune indique la proposition et le cercle bleu la position d’origine. La validation enregistre la correction pour les utilisateurs de la copie. **Annuler** ferme un déplacement en cours. Les champs sont affichés au format latitude,longitude.
 
+## Plantation et abattage dans la copie
+
+Avec `saisie=1` dans l’URL, **Activer la saisie terrain** ajoute trois colonnes à `Inventaire_Patrimoine_Arbore` dans la copie. `Site_terrain` référence la ligne du site dans `BD_SIPI`, `Demande_terrain` identifie une tentative d’ajout et `Date_abattage` conserve la date déclarée. Les lignes importées conservent leur rattachement historique. Chaque nouvelle saisie utilise la référence stable du site dans Grist.
+
+Sur la fiche d’un site du référentiel, **Ajouter un végétal** prépare la pose sur la carte. La validation crée la fiche et le repère. Dans la fiche d’un arbre, **Déclarer l’abattage** retire le point de la carte et de la liste active. La fiche reste consultable dans **Végétaux abattus**. **Annuler la déclaration d’abattage** réintègre le point après validation.
+
 ## Vérification et retour
 
 Vérifier sur la tablette la réouverture au même cadrage après le téléchargement, la recherche d’une adresse extérieure à l’inventaire, le contour d’une parcelle et l’accès à une fiche existante. La persistance dépend du navigateur et du stockage disponible dans l’iframe.

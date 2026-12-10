@@ -1,9 +1,10 @@
 import {createRepository, dateInput, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS} from './model.js';
 import {contains} from './cartography.js';
 import {createMetropoleMap, downloadMap, importMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js?v=10';
-import {IMPORT_TABLES, prepareSnapshot} from './snapshot.js?v=5';
+import {IMPORT_TABLES, prepareSnapshot, snapshotPlant} from './snapshot.js?v=6';
 import {choices, dates, measurements, filterSites, listChoices} from './filters.js';
-import {applyPosition, createPositionRepository, isInventoryCopy, POSITIONS} from './positions.js?v=1';
+import {applyPosition, createPositionRepository, isInventoryCopy, POSITIONS} from './positions.js?v=2';
+import {createInventoryCopyRepository} from './inventory-copy.js?v=1';
 
 const $ = id => document.getElementById(id);
 const state = {
@@ -12,12 +13,14 @@ const state = {
   parcel: null, currentFeature: null, features: [], shownFeatures: [], publicAddress: null,
   plant: null, mode: 'site', draft: null, armed: false, cadastre: false,
   filters: null, matches: null, showAllPlants: false,
-  hasPositions: false, canCorrect: false, positionDraft: null,
+  hasPositions: false, canCorrect: false, canManageInventory: false, positionDraft: null,
 };
 const grist = window.grist;
 const queryParams = new URLSearchParams(location.search);
 const enableCorrections = queryParams.get('positions') === '1' && queryParams.get('readonly') !== 'true';
+const enableInventory = queryParams.get('saisie') === '1' && queryParams.get('readonly') !== 'true';
 const positionRepo = grist && createPositionRepository(grist);
+const inventoryRepo = grist && createInventoryCopyRepository(grist);
 let lastViewport;
 let parcelTimer;
 let parcelRequest;
@@ -38,6 +41,7 @@ const map = createMetropoleMap($('map'), {
     state.draft.confirmed = false;
     state.mode = 'plant-form';
     render();
+    reveal('panel');
   },
   onPlant: showPlant,
   onParcel(feature) { if (!state.draft && !state.positionDraft) showParcel(feature); },
@@ -114,12 +118,14 @@ function mapStatus() {
 
 function backToSite() {
   if (state.draft?.pending || !mayMoveAwayFromPosition()) return;
+  const verify = state.draft?.attempted;
   state.draft = null;
   state.armed = false;
   state.mode = 'site';
   state.plant = null;
   say();
   render();
+  if (verify) void refresh();
 }
 
 function mayMoveAwayFromPosition() {
@@ -162,6 +168,10 @@ function findParcel(reference) {
 
 function sitePlants(site = state.site) {
   return state.data.plants.filter(plant => plant.Site === site);
+}
+
+function siteArchived(site = state.site) {
+  return (state.data.archived ?? []).filter(plant => plant.Site === site);
 }
 
 function visiblePlants(site, plants) {
@@ -225,14 +235,17 @@ function showAddress(hit) {
 }
 
 function showPlant(id) {
-  if (!mayNavigate() || !state.data.plants.some(plant => plant.id === id && plant.Site === state.site)) return;
+  if (!mayNavigate()) return;
+  const active = sitePlants().find(plant => plant.id === id);
+  if (!active && !siteArchived().some(plant => plant.id === id)) return;
   closeComparison();
   say();
   state.plant = id;
   state.mode = 'plant';
   render();
-  const point = parseXY(state.data.plants.find(plant => plant.id === id)?.Localisation_XY_);
+  const point = parseXY(active?.Localisation_XY_);
   if (point) map.center([point]);
+  reveal('panel');
 }
 
 function resultButton(title, subtitle, handler) {
@@ -525,11 +538,12 @@ function renderSite(panel, site, plants) {
       } catch { say('La recherche d’adresses est momentanément indisponible.', true); }
     }));
   }
-  if (state.connected && !state.snapshot) {
+  if (state.connected && (!state.snapshot || (state.canManageInventory && !site.unresolved))) {
     const add = button('Ajouter un végétal', () => startPlant(), 'primary');
-    add.disabled = !parseXY(site.Localisation_XY_) && !state.publicAddress && !linked.length &&
+    add.disabled = !state.snapshot && !parseXY(site.Localisation_XY_) && !state.publicAddress && !linked.length &&
       !plants.some(plant => parseXY(plant.Localisation_XY_));
-    actionBar.append(add, button('Ajouter un passage', startVisit));
+    actionBar.append(add);
+    if (!state.snapshot) actionBar.append(button('Ajouter un passage', startVisit));
   }
   if (state.connected) actionBar.append(button('Actualiser', refresh));
   panel.append(actionBar);
@@ -541,6 +555,15 @@ function renderSite(panel, site, plants) {
   }));
   for (const plant of visible) {
     panel.append(resultButton(plantLabel(plant), parseXY(plant.Localisation_XY_) ? 'Voir la fiche' : 'Position à compléter', () => showPlant(plant.id)));
+  }
+  const archived = siteArchived(site.id);
+  if (archived.length) {
+    const history = element('details');
+    history.append(element('summary', 'Végétaux abattus (' + archived.length + ')'));
+    for (const plant of [...archived].sort((a, b) => b.Date_abattage - a.Date_abattage)) {
+      history.append(resultButton(plantLabel(plant), 'Abattu le ' + frenchDate(plant.Date_abattage), () => showPlant(plant.id)));
+    }
+    panel.append(history);
   }
   if (state.snapshot) return;
   panel.append(element('h3', 'Passages'));
@@ -564,6 +587,7 @@ function renderPlant(panel, plant) {
   panel.append(button('Retour au site', backToSite), element('h2', plantLabel(plant)));
   if (state.snapshot) renderPosition(panel, plant);
   const list = element('dl');
+  if (plant.Date_abattage != null) kv(list, 'Abattu le', frenchDate(plant.Date_abattage));
   for (const field of PLANT_FIELDS) {
     if (state.snapshot && field === 'Localisation_XY_') continue;
     const [label, kind] = fieldInfo[field];
@@ -573,6 +597,16 @@ function renderPlant(panel, plant) {
   if (Array.isArray(plant.Photo) && plant.Photo[0] === 'L') kv(list, 'Photos', plant.Photo.length - 1);
   panel.append(list);
   if (state.connected && !state.snapshot) panel.append(button('Modifier le végétal', () => startPlant(plant), 'primary'));
+  if (state.canManageInventory && (normalize(plant.Type) === 'arbre' || plant.Date_abattage != null)) {
+    const actions = element('div', '', 'actions');
+    actions.append(button(plant.Date_abattage == null ? 'Déclarer l’abattage' : 'Annuler la déclaration d’abattage', () => {
+      state.draft = startingDraft({Date_abattage: timestamp(today())}, plant);
+      state.mode = 'felling-form';
+      say();
+      render();
+    }));
+    panel.append(actions);
+  }
 }
 
 function renderPosition(panel, plant) {
@@ -584,7 +618,7 @@ function renderPosition(panel, plant) {
   if (plant.Position) kv(coords, 'Position corrigée', plant.Position.XY_corrigee);
   panel.append(card);
   if (!draft) {
-    if (state.canCorrect) card.append(button(parseXY(plant.Localisation_XY_) ? 'Déplacer ce point' : 'Placer ce point', () => {
+    if (state.canCorrect && plant.Date_abattage == null) card.append(button(parseXY(plant.Localisation_XY_) ? 'Déplacer ce point' : 'Placer ce point', () => {
       state.positionDraft = {base: plant.Position ?? null, candidate: '', revision: crypto.randomUUID()};
       armPosition();
     }, 'primary'));
@@ -657,6 +691,7 @@ const fieldInfo = {
   Risque: ['Risque', 'select', RISK], Etat: ['États sanitaires'], Intervention: ['Interventions nécessaires'],
   Visite: ['Date de visite du végétal', 'date'], Date_intervention: ['Date d’intervention', 'date'],
   Commentaires: ['Commentaires', 'textarea'], Date: ['Date du passage', 'date'], Observation: ['Observation du site', 'textarea'],
+  Date_abattage: ['Date de l’abattage', 'date'],
 };
 
 function startingDraft(fields, base = null) {
@@ -664,31 +699,43 @@ function startingDraft(fields, base = null) {
 }
 
 function startPlant(plant = null) {
+  closeComparison();
   const fields = plant ? Object.fromEntries(PLANT_FIELDS.map(field => [field, plant[field]])) : {Type: 'Arbre'};
   state.draft = startingDraft(fields, plant);
   state.armed = !plant;
   state.mode = plant ? 'plant-form' : 'placement';
   if (state.armed) say('Touchez la carte pour placer le végétal.');
   render();
+  if (state.armed) reveal('map');
+}
+
+function today() {
+  const local = new Date();
+  local.setMinutes(local.getMinutes() - local.getTimezoneOffset());
+  return local.toISOString().slice(0, 10);
+}
+
+function frenchDate(value) {
+  return new Date(value * 1000).toLocaleDateString('fr-FR', {timeZone: 'UTC'});
 }
 
 function startVisit() {
-  const local = new Date();
-  local.setMinutes(local.getMinutes() - local.getTimezoneOffset());
-  state.draft = startingDraft({Date: timestamp(local.toISOString().slice(0, 10)), Observation: ''});
+  state.draft = startingDraft({Date: timestamp(today()), Observation: ''});
   state.mode = 'visit-form';
   render();
 }
 
 function inputFor(field, draft) {
-  const [label, kind, choices] = fieldInfo[field];
+  const [label, kind, defaults] = fieldInfo[field];
+  const catalog = state.data.catalog;
+  const entries = field === 'Type' && catalog?.types.length ? catalog.types : defaults;
   const wrap = element('label', label);
   const node = document.createElement(kind === 'select' || kind === 'textarea' ? kind : 'input');
   node.name = field;
-  node.disabled = draft.pending;
+  node.disabled = Boolean(draft.pending || draft.attempted);
   if (kind === 'select') {
     const value = draft.fields[field];
-    for (const choice of ['', ...choices, ...(value && !choices.includes(value) ? [value] : [])]) {
+    for (const choice of ['', ...entries, ...(value && !entries.includes(value) ? [value] : [])]) {
       const option = element('option', choice || 'Choisir');
       option.value = choice;
       node.append(option);
@@ -702,7 +749,8 @@ function inputFor(field, draft) {
     }
   }
   node.value = kind === 'date' ? dateInput(draft.fields[field]) : draft.fields[field] ?? '';
-  node.required = ['Type', 'Date', 'Observation'].includes(field);
+  node.required = ['Type', 'Date', 'Date_abattage', 'Observation'].includes(field);
+  if (field === 'Date_abattage') node.max = today();
   node.addEventListener('input', () => {
     draft.fields[field] = kind === 'date' ? timestamp(node.value) :
       kind === 'number' ? (node.value === '' ? null : node.valueAsNumber) : node.value;
@@ -721,6 +769,7 @@ function outsideParcel(draft) {
 
 function plantForm(panel, draft) {
   panel.append(element('h2', draft.base ? 'Modifier le végétal' : 'Nouveau végétal'));
+  if (state.snapshot) panel.append(element('p', state.data.sites.find(site => site.id === state.site)?.Nom, 'muted'));
   const form = element('form');
   const fieldset = (title, names) => {
     const group = element('section');
@@ -732,14 +781,34 @@ function plantForm(panel, draft) {
   };
   fieldset('Identification et position', ['Type', 'Localisation_XY_']);
   const reposition = button('Repositionner sur la carte', () => {
+    closeComparison();
     state.armed = true;
     state.mode = 'placement';
     say('Touchez la carte pour corriger la position.');
     render();
+    reveal('map');
   });
-  reposition.disabled = draft.pending;
+  reposition.disabled = Boolean(draft.pending || draft.attempted);
   form.append(reposition);
   fieldset('Description', ['Genre_espece', 'Cultivar', 'Port', 'Plantation', 'Densite']);
+  const catalog = state.data.catalog;
+  if (catalog) {
+    const genus = form.elements.namedItem('Genre_espece');
+    const cultivar = form.elements.namedItem('Cultivar');
+    const suggestions = (input, entries) => {
+      const list = element('datalist');
+      list.id = 'suggestions-' + input.name;
+      input.setAttribute('list', list.id);
+      list.replaceChildren(...entries.map(value => Object.assign(element('option'), {value})));
+      return list;
+    };
+    const cultivarChoices = () => [...new Set(catalog.cultivars.filter(row => normalize(row.Genre) === normalize(genus.value))
+      .map(row => row.Cultivar).filter(Boolean))];
+    const list = suggestions(cultivar, cultivarChoices());
+    form.append(suggestions(genus, catalog.genera), list);
+    genus.addEventListener('input', () => list.replaceChildren(...cultivarChoices().map(value =>
+      Object.assign(element('option'), {value}))));
+  }
   const measured = {Arbre: ['Hauteur', 'Circonference', 'Risque'], Massif: ['Nombre', 'Deperissement']}[draft.fields.Type];
   if (measured) fieldset('Mesures et risque', measured);
   fieldset('Suivi du végétal', ['Visite', 'Etat', 'Intervention', 'Date_intervention', 'Commentaires']);
@@ -749,7 +818,7 @@ function plantForm(panel, draft) {
     box.type = 'checkbox';
     box.required = true;
     box.checked = draft.confirmed;
-    box.disabled = draft.pending;
+    box.disabled = Boolean(draft.pending || draft.attempted);
     box.addEventListener('change', () => { draft.confirmed = box.checked; });
     warning.append(box, 'Je confirme cette position hors de la parcelle affichée.');
     form.append(warning);
@@ -758,12 +827,12 @@ function plantForm(panel, draft) {
   panel.append(form);
 }
 
-function formActions(form, draft, save) {
+function formActions(form, draft, save, label = 'Enregistrer', onCancel = backToSite) {
   const actions = element('div', '', 'actions');
-  const submit = element('button', draft.pending ? 'Vérification dans Grist…' : 'Enregistrer', 'primary');
+  const submit = element('button', draft.pending ? 'Vérification dans Grist…' : draft.attempted ? 'Vérifier et réessayer' : label, 'primary');
   submit.type = 'submit';
   submit.disabled = draft.pending;
-  const cancel = button('Annuler', backToSite);
+  const cancel = button('Annuler', onCancel);
   cancel.disabled = draft.pending;
   actions.append(submit, cancel);
   form.append(actions);
@@ -804,6 +873,12 @@ async function saveDraft() {
     await commit(draft, 'plants', () => state.repo.updatePlant(draft.base, changed, draft.key));
   } else {
     const key = visit ? 'visits' : 'plants';
+    if (state.snapshot) {
+      if (!state.canManageInventory || visit) return;
+      draft.attempted = true;
+      await commit(draft, 'plants', async () => ({saved: snapshotPlant(await inventoryRepo.add(site, draft.fields, draft.key), site)}));
+      return;
+    }
     await commit(draft, key, async () => ({saved: await state.repo.add(key, {Site: site, ...draft.fields}, draft.key)}));
   }
 }
@@ -815,15 +890,20 @@ async function commit(draft, key, write) {
   try {
     const result = await write();
     if (!result.saved) {
-      const changes = result.conflict && PLANT_FIELDS.filter(field => result.conflict[field] !== draft.base[field]);
+      const changes = result.conflict && draft.base && PLANT_FIELDS.filter(field => result.conflict[field] !== draft.base[field]);
       const details = changes?.map(field => fieldInfo[field][0] + ' = ' + (result.conflict[field] ?? '—')).join(' · ');
       say(result.conflict ? 'La fiche a changé depuis son ouverture. Valeurs actuelles : ' + (details || 'fiche mise à jour') : 'Cette fiche n’est plus disponible.', true);
       return;
     }
-    const records = state.data[key];
+    const archived = key === 'plants' && result.saved.Date_abattage != null;
+    const records = archived ? state.data.archived : state.data[key];
     const index = records.findIndex(row => row.id === result.saved.id);
     if (index >= 0) records[index] = result.saved;
     else records.push(result.saved);
+    if (state.snapshot && key === 'plants') {
+      state.showAllPlants = true;
+      updateInventoryFilters();
+    }
     state.draft = null;
     state.plant = key === 'plants' ? result.saved.id : null;
     state.mode = key === 'plants' ? 'plant' : 'site';
@@ -836,11 +916,65 @@ async function commit(draft, key, write) {
   }
 }
 
+function fellingForm(panel, draft) {
+  const plant = draft.base;
+  const restore = plant.Date_abattage != null;
+  panel.append(element('h2', restore ? 'Annuler la déclaration d’abattage' : 'Déclarer l’abattage'),
+    element('p', plantLabel(plant)));
+  const form = element('form');
+  form.append(element('p', restore ? 'Le végétal réapparaîtra sur la carte et dans la liste active du site.' :
+    'Le point sera retiré de la carte. La fiche restera accessible dans « Végétaux abattus ».'));
+  if (!restore) form.append(inputFor('Date_abattage', draft));
+  formActions(form, draft, saveFelling, restore ? 'Réintégrer le végétal' : 'Confirmer l’abattage', () => {
+    state.draft = null;
+    state.mode = 'plant';
+    say();
+    render();
+    if (draft.attempted) void refresh();
+  });
+  panel.append(form);
+}
+
+async function saveFelling() {
+  const draft = state.draft;
+  if (!state.canManageInventory || !draft?.base || draft.pending) return;
+  const plant = draft.base;
+  const before = plant.Date_abattage ?? null;
+  const after = before == null ? draft.fields.Date_abattage : null;
+  if (before == null && (!Number.isFinite(after) || after > timestamp(today()))) return;
+  draft.attempted = true;
+  draft.pending = true;
+  render();
+  try {
+    const result = await inventoryRepo.setFellingDate(plant.id, before, after);
+    state.data.plants = state.data.plants.filter(row => row.id !== plant.id);
+    state.data.archived = state.data.archived.filter(row => row.id !== plant.id);
+    if (!result.missing) {
+      const records = result.date == null ? state.data.plants : state.data.archived;
+      records.push({...plant, Date_abattage: result.date});
+      if (result.date == null) state.showAllPlants = true;
+    }
+    updateInventoryFilters();
+    state.draft = null;
+    if (result.missing) { state.plant = null; state.mode = 'site'; }
+    else state.mode = 'plant';
+    say(result.missing ? 'Cette fiche n’est plus disponible dans Grist.' : result.conflict ?
+      'Le statut a changé dans une autre session. La fiche a été actualisée.' :
+      after == null ? 'Végétal réintégré sur la carte et dans la liste active.' :
+        'Abattage enregistré. La fiche est conservée dans « Végétaux abattus ».', result.missing || result.conflict);
+  } catch {
+    say('Modification non confirmée. Réessayez pour vérifier son état dans Grist.', true);
+  } finally {
+    draft.pending = false;
+    render();
+  }
+}
+
 function render() {
   const panel = $('panel');
   const site = state.data.sites.find(row => row.id === state.site);
   const plants = sitePlants();
-  const plant = plants.find(row => row.id === state.plant);
+  const plant = [...plants, ...siteArchived()].find(row => row.id === state.plant);
   const draft = state.draft;
   panel.replaceChildren();
   if (state.mode === 'placement') {
@@ -848,6 +982,7 @@ function render() {
     panel.append(element('p', 'Touchez l’orthophoto à l’emplacement du végétal.'));
     panel.append(button('Annuler', backToSite));
   } else if (state.mode === 'plant-form') plantForm(panel, draft);
+  else if (state.mode === 'felling-form') fellingForm(panel, draft);
   else if (state.mode === 'visit-form') {
     panel.append(element('h2', 'Ajouter un passage'));
     const form = element('form');
@@ -877,21 +1012,27 @@ function renderMap() {
 
 async function loadInventory(snapshot = state.snapshot, hasPositions = state.hasPositions) {
   if (!snapshot) return state.repo.load();
-  const [inventory, sites, positions] = await Promise.all([
-    state.repo.read(IMPORT_TABLES.inventory), state.repo.read(IMPORT_TABLES.sites),
+  const [{inventory, terrainReady}, sites, positions] = await Promise.all([
+    inventoryRepo.read(), state.repo.read(IMPORT_TABLES.sites),
     hasPositions ? state.repo.read(POSITIONS) : [],
   ]);
   const data = prepareSnapshot(sites, inventory);
   const byPlant = new Map(positions.map(position => [position.Vegetal, position]));
   data.plants = data.plants.map(plant => applyPosition(plant, byPlant.get(plant.id)));
+  data.archived = data.archived.map(plant => applyPosition(plant, byPlant.get(plant.id)));
+  data.terrainReady = terrainReady;
   return data;
+}
+
+function updateInventoryFilters() {
+  if (state.filters) state.matches = filterSites(state.data, state.filters);
+  buildFilters();
 }
 
 async function refresh() {
   try {
-    state.data = await loadInventory();
-    if (state.filters) state.matches = filterSites(state.data, state.filters);
-    buildFilters();
+    state.data = {...await loadInventory(), catalog: state.data.catalog};
+    updateInventoryFilters();
     say('Données relues dans Grist.');
     render();
   } catch {
@@ -1017,8 +1158,10 @@ async function connect(access) {
   const token = ++connection;
   state.connected = false;
   state.canCorrect = false;
+  state.canManageInventory = false;
   $('setup').hidden = true;
   $('setup-positions').hidden = true;
+  $('setup-inventory').hidden = true;
   if (access !== 'full') {
     $('access').textContent = 'Carte et adresses';
     render();
@@ -1030,6 +1173,11 @@ async function connect(access) {
     const copy = snapshot && isInventoryCopy(status.tables);
     const hasPositions = copy && status.tables.includes(POSITIONS);
     const data = snapshot || status.ready ? await loadInventory(snapshot, hasPositions) : null;
+    if (copy && enableInventory && data?.terrainReady) {
+      const reference = table => status.tables.includes(table) ? state.repo.read(table).catch(() => []) : [];
+      const [types, genera, cultivars] = await Promise.all(['Type', 'Genre_espece', 'Cultivar'].map(reference));
+      data.catalog = {types: listChoices(types, 'Type_vegetaux'), genera: listChoices(genera, 'Genre_espece'), cultivars};
+    }
     if (token !== connection) return;
     $('setup').hidden = !status.setup;
     if (data) {
@@ -1038,9 +1186,11 @@ async function connect(access) {
       state.snapshot = snapshot;
       state.hasPositions = hasPositions;
       state.canCorrect = enableCorrections && hasPositions;
+      state.canManageInventory = enableInventory && copy && data.terrainReady;
       $('setup-positions').hidden = !enableCorrections || !copy || hasPositions;
-      buildFilters();
-      $('access').textContent = state.canCorrect ? 'Inventaire · correction des positions' :
+      $('setup-inventory').hidden = !enableInventory || !copy || data.terrainReady;
+      updateInventoryFilters();
+      $('access').textContent = state.canManageInventory ? 'Inventaire · saisie terrain' : state.canCorrect ? 'Inventaire · correction des positions' :
         snapshot ? 'Inventaire · consultation' : 'Inventaire · Grist';
       say();
     } else {
@@ -1082,6 +1232,18 @@ if (window.parent !== window && grist) {
       console.error(error);
     } finally {
       $('setup-positions').disabled = false;
+    }
+  });
+  $('setup-inventory').addEventListener('click', async () => {
+    $('setup-inventory').disabled = true;
+    try {
+      await inventoryRepo.setup();
+      await connect('full');
+    } catch (error) {
+      say('La saisie terrain n’a pas pu être activée. Vérifiez les droits sur la copie.', true);
+      console.error(error);
+    } finally {
+      $('setup-inventory').disabled = false;
     }
   });
 } else $('access').textContent = 'Carte et adresses';

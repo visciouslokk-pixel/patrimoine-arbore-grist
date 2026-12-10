@@ -1,7 +1,7 @@
-import {normalize, parseXY} from './model.js';
+import {normalize} from './model.js';
 
 export const IMPORT_TABLES = {inventory: 'Inventaire_Patrimoine_Arbore', sites: 'BD_SIPI'};
-const fields = {
+export const IMPORT_FIELDS = {
   Type: 'Type', Genre_espece: 'Genre_espece', Cultivar: 'Cultivar', Port: 'Port',
   Plantation: 'Date_de_plantation', Localisation_XY_: 'Localisation_XY_', Hauteur: 'Si_arbre_hauteur_m_',
   Circonference: 'Si_arbre_circonference_tronc_cm_', Densite: 'Densite', Nombre: 'Si_massif_nombre',
@@ -11,8 +11,15 @@ const fields = {
   Photo: 'Photo', Site_original: 'Site', Nom_college: 'Nom_college', N_de_reference: 'N_de_reference',
 };
 
-function prepareTranscription(record) {
-  return Object.fromEntries(Object.entries(fields).map(([field, source]) => [field, record[source]]));
+export function snapshotPlant(row, siteId) {
+  const transcription = Object.fromEntries(Object.entries(IMPORT_FIELDS).map(([field, source]) => [field, row[source]]));
+  const plant = {id: row.id, Site: siteId, ...transcription, Date_abattage: row.Date_abattage,
+    SourceXY: row.Localisation_XY_ ?? ''};
+  if (!plant.Localisation_XY_ && row.Latitude && row.Longitude) {
+    plant.Localisation_XY_ = row.Latitude + ',' + row.Longitude;
+  }
+  plant.ImportedPosition = plant.Localisation_XY_;
+  return plant;
 }
 
 export function prepareSnapshot(registry, inventory) {
@@ -33,13 +40,15 @@ export function prepareSnapshot(registry, inventory) {
     index(byName, normalize(site.Nom), site);
   }
   const grouped = new Map();
+  const registered = new Map(sites.map(site => [site.id, site]));
   const plants = [];
+  const archived = [];
   for (const row of inventory) {
     const sameCode = byCode.get(normalize(row.N_de_reference)) ?? [];
     const sameName = byName.get(normalize(row.Nom_college)) ?? [];
     const sameAddress = sameName.filter(site => normalize(site.Adresse) === normalize(row.Adresse) && site.Adresse);
     const distinct = sameCode.length ? sameCode : sameAddress;
-    let site = distinct.length === 1 ? distinct[0] : null;
+    let site = registered.get(row.Site_terrain) ?? (distinct.length === 1 ? distinct[0] : null);
     if (!site) {
       const key = JSON.stringify([row.N_de_reference, row.Nom_college, row.Adresse, row.Site].map(clean));
       site = grouped.get(key);
@@ -50,13 +59,8 @@ export function prepareSnapshot(registry, inventory) {
         sites.push(site);
       }
     }
-    const plant = {id: row.id, Site: site.id, ...prepareTranscription(row)};
-    plant.SourceXY = plant.Localisation_XY_ ?? '';
-    if (!parseXY(plant.Localisation_XY_) && !plant.Localisation_XY_ && row.Latitude && row.Longitude) {
-      plant.Localisation_XY_ = row.Latitude + ',' + row.Longitude;
-    }
-    plant.ImportedPosition = plant.Localisation_XY_;
-    plants.push(plant);
+    const plant = snapshotPlant(row, site.id);
+    (plant.Date_abattage == null ? plants : archived).push(plant);
   }
-  return {sites, plants, parcels: [], links: [], visits: []};
+  return {sites, plants, archived, parcels: [], links: [], visits: []};
 }

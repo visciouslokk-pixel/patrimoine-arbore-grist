@@ -1,5 +1,5 @@
 import {parseXY, rows} from './model.js';
-import {IMPORT_TABLES} from './snapshot.js?v=5';
+import {IMPORT_TABLES} from './snapshot.js?v=6';
 
 export const POSITIONS = 'PA_Positions';
 
