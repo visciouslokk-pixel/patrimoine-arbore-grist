@@ -190,7 +190,7 @@ export function createMetropoleMap(container, {onPoint, onPlant, onParcel, onBou
   const oldAttribution = 'Orthophoto Grand Lyon 2023 · Métropole de Lyon et CRAIG · Licence Ouverte 2.0';
   const online = L.tileLayer.wms('https://imagerie.data.grandlyon.com/geoserver/grandlyon/wms', {
     layers: 'grandlyon:ortho_2023', format: 'image/png', transparent: true, attribution: oldAttribution,
-    noWrap: true, bounds: region, keepBuffer: 1, zIndex: 220,
+    noWrap: true, bounds: region, keepBuffer: 1, zIndex: 220, maxZoom: 20,
   }).addTo(map);
   map.attributionControl.setPrefix(false);
   let offline;

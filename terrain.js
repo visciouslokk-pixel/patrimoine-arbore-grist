@@ -1,6 +1,6 @@
 import {createRepository, dateInput, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS} from './model.js';
 import {contains} from './cartography.js';
-import {createMetropoleMap, downloadMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js?v=7';
+import {createMetropoleMap, downloadMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js?v=8';
 import {IMPORT_TABLES, prepareSnapshot} from './snapshot.js?v=4';
 import {choices, dates, measurements, filterSites, listChoices} from './filters.js';
 
@@ -218,6 +218,10 @@ function resultButton(title, subtitle, handler) {
   return row;
 }
 
+function countLabel(count, singular, plural) {
+  return count + ' ' + (count === 1 ? singular : plural);
+}
+
 function filterInput(name, label, type, options) {
   const wrap = element('label', label);
   const input = document.createElement(options ? 'select' : 'input');
@@ -425,9 +429,10 @@ function renderSite(panel, site, plants) {
       else {
         const sorted = [...state.data.sites].sort((a, b) => a.Nom.localeCompare(b.Nom, 'fr'));
         const shown = sorted.filter(candidate => !state.matches || state.matches.has(candidate.id));
-        const registered = shown.filter(candidate => !candidate.unresolved).length;
+        const registered = shown.filter(candidate => !candidate.unresolved);
+        const unresolved = shown.filter(candidate => candidate.unresolved);
         const totalPlants = state.matches ? [...state.matches.values()].reduce((sum, ids) => sum + ids.length, 0) : state.data.plants.length;
-        panel.append(element('p', registered + ' sites · ' + totalPlants + ' végétaux' +
+        panel.append(element('p', countLabel(registered.length, 'site', 'sites') + ' · ' + countLabel(totalPlants, 'végétal', 'végétaux') +
           (state.matches ? ' correspondant aux filtres' : ''), 'muted'));
         if (state.matches) panel.append(button('Voir tous les sites', clearFilters));
         if (!shown.length) panel.append(element('p', 'Aucun site ne correspond aux filtres.'));
@@ -435,12 +440,19 @@ function renderSite(panel, site, plants) {
         list.tabIndex = 0;
         list.setAttribute('role', 'group');
         list.setAttribute('aria-label', 'Liste des sites');
-        for (const candidate of shown) {
+        for (const candidate of registered) {
           const count = state.matches?.get(candidate.id)?.length;
-          const subtitle = [candidate.Adresse || candidate.Commune, count == null ? '' : count + ' végétaux'].filter(Boolean).join(' · ');
+          const subtitle = [candidate.Adresse || candidate.Commune,
+            count == null ? '' : countLabel(count, 'végétal', 'végétaux')].filter(Boolean).join(' · ');
           list.append(resultButton(candidate.Nom, subtitle, () => showSite(candidate)));
         }
-        if (shown.length) panel.append(list);
+        if (registered.length) panel.append(list);
+        if (unresolved.length) {
+          panel.append(element('h3', 'Végétaux hors référentiel', 'unlinked'));
+          for (const candidate of unresolved) {
+            panel.append(resultButton(candidate.Nom, candidate.Adresse, () => showSite(candidate)));
+          }
+        }
       }
       return;
     }

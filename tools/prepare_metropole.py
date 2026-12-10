@@ -7,7 +7,9 @@ import io
 import json
 import math
 import urllib.request
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import rasterio
@@ -79,28 +81,35 @@ def tile_extent(zoom):
     return math.floor(left), math.floor(top), math.ceil(right), math.ceil(bottom)
 
 
-def iter_tiles(zoom, quality):
+def iter_tiles(zoom, quality, first_row=None, last_row=None, parent_columns=None):
     # At zoom 16, select the COG overview with 1.6 m native pixels.
     overview = max(0, 4 + 16 - zoom)
     step = 2 * ORIGIN / (2 ** zoom)
     left, top, right, bottom = tile_extent(zoom)
     width, height = (right - left) * TILE_SIZE, (bottom - top) * TILE_SIZE
     transform = from_origin(left * step - ORIGIN, ORIGIN - top * step, step / TILE_SIZE, step / TILE_SIZE)
+    first_row = top if first_row is None else first_row
+    last_row = bottom if last_row is None else last_row
     with rasterio.open('/vsicurl/' + COG, overview_level=overview) as source:
         with WarpedVRT(source, crs='EPSG:3857', transform=transform, width=width, height=height,
                        resampling=Resampling.bilinear, src_nodata=0, nodata=0) as layer:
-            for y in range(top, bottom):
-                stripe = layer.read(window=Window(0, (y - top) * TILE_SIZE, width, TILE_SIZE))
-                for x in range(left, right):
-                    i = (x - left) * TILE_SIZE
+            for y in range(first_row, last_row):
+                west, east = left, right
+                if parent_columns is not None:
+                    columns = parent_columns.get(y // 2, [])
+                    if not columns:
+                        continue
+                    west, east = max(left, min(columns) * 2 - 1), min(right, max(columns) * 2 + 3)
+                stripe = layer.read(window=Window((west - left) * TILE_SIZE, (y - top) * TILE_SIZE,
+                                                  (east - west) * TILE_SIZE, TILE_SIZE))
+                for x in range(west, east):
+                    i = (x - west) * TILE_SIZE
                     rgb = stripe[:, :, i:i + TILE_SIZE].transpose(1, 2, 0)
                     if not np.any(rgb):
                         continue
                     with io.BytesIO() as data:
                         Image.fromarray(rgb).save(data, format='WebP', quality=quality, method=2)
                         yield f'{zoom}/{x}/{y}', data.getvalue()
-                if zoom == DETAIL_ZOOM and (y - top) % 40 == 39:
-                    print(f'Détail : {y - top + 1}/{bottom - top} rangées', flush=True)
 
 
 def build_tiles():
@@ -116,6 +125,20 @@ def build_tiles():
     return indexes
 
 
+def build_detail_block(task):
+    first, last, parent_columns, directory = task
+    path = Path(directory) / f'{first}.bin'
+    offsets = []
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', CPL_VSIL_CURL_ALLOWED_EXTENSIONS='.tiff',
+                      GDAL_HTTP_TIMEOUT='30', GDAL_HTTP_MAX_RETRY='2', GDAL_CACHEMAX=55_000_000):
+        with path.open('wb') as archive:
+            for key, data in iter_tiles(DETAIL_ZOOM, 67, first, last, parent_columns):
+                offsets.append((key, len(data)))
+                archive.write(data)
+    print(f'Détail : {last - first} rangées, {len(offsets):,} tuiles', flush=True)
+    return path, offsets
+
+
 def build_detail():
     indexes = {}
     parts = []
@@ -129,13 +152,23 @@ def build_detail():
         archive.truncate()
         print(f'{name} enregistré', flush=True)
 
-    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', CPL_VSIL_CURL_ALLOWED_EXTENSIONS='.tiff',
-                      GDAL_HTTP_TIMEOUT='30', GDAL_HTTP_MAX_RETRY='2', GDAL_CACHEMAX=128_000_000):
-        for key, data in iter_tiles(DETAIL_ZOOM, 67):
-            if archive.tell() + len(data) > PART_BYTES:
-                save_part()
-            indexes[key] = [len(parts), archive.tell(), len(data)]
-            archive.write(data)
+    parent_columns = {}
+    with (OUTPUT / 'manifest.json').open(encoding='utf-8') as parent:
+        for key in json.load(parent)['tiles']:
+            zoom, x, y = map(int, key.split('/'))
+            if zoom == DETAIL_ZOOM - 1:
+                parent_columns.setdefault(y, []).append(x)
+    _, top, _, bottom = tile_extent(DETAIL_ZOOM)
+    with TemporaryDirectory() as work:
+        tasks = [(first, min(first + 18, bottom), parent_columns, work) for first in range(top, bottom, 18)]
+        with ProcessPoolExecutor(max_workers=6) as pool:
+            for path, offsets in pool.map(build_detail_block, tasks):
+                with path.open('rb') as block:
+                    for key, length in offsets:
+                        if archive.tell() + length > PART_BYTES:
+                            save_part()
+                        indexes[key] = [len(parts), archive.tell(), length]
+                        archive.write(block.read(length))
     if archive.tell():
         save_part()
     detail = {'version': 'metropole-ortho2023-z17-v1', 'zoom': DETAIL_ZOOM, 'parts': parts, 'tiles': indexes}
