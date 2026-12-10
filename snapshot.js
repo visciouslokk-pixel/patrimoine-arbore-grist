@@ -1,6 +1,7 @@
 import {normalize} from './model.js';
 
 export const IMPORT_TABLES = {inventory: 'Inventaire_Patrimoine_Arbore', sites: 'BD_SIPI'};
+export const PHOTO_COLUMN = 'Photos_terrain';
 export const IMPORT_FIELDS = {
   Type: 'Type', Genre_espece: 'Genre_espece', Cultivar: 'Cultivar', Port: 'Port',
   Plantation: 'Date_de_plantation', Localisation_XY_: 'Localisation_XY_', Hauteur: 'Si_arbre_hauteur_m_',
@@ -14,7 +15,7 @@ export const IMPORT_FIELDS = {
 export function snapshotPlant(row, siteId) {
   const transcription = Object.fromEntries(Object.entries(IMPORT_FIELDS).map(([field, source]) => [field, row[source]]));
   const plant = {id: row.id, Site: siteId, ...transcription, Date_abattage: row.Date_abattage,
-    SourceXY: row.Localisation_XY_ ?? ''};
+    SourceXY: row.Localisation_XY_ ?? '', Photo: row[PHOTO_COLUMN]};
   if (!plant.Localisation_XY_ && row.Latitude && row.Longitude) {
     plant.Localisation_XY_ = row.Latitude + ',' + row.Longitude;
   }

@@ -7,10 +7,10 @@
   <meta name="color-scheme" content="light">
   <title>Patrimoine arboré</title>
   <link rel="stylesheet" href="./vendor/leaflet.css">
-  <link rel="stylesheet" href="./terrain.css?v=10">
+  <link rel="stylesheet" href="./terrain.css?v=12">
   <script defer src="./vendor/leaflet.js"></script>
   <script defer src="./grist-plugin-api.js"></script>
-  <script type="module" src="./terrain.js?v=11"></script>
+  <script type="module" src="./terrain.js?v=12"></script>
 </head>
 <body>
   <header class="top">
@@ -79,6 +79,8 @@
     <button type="button" id="setup" class="primary" hidden>Préparer le document Grist</button>
     <button type="button" id="setup-positions" class="primary" hidden>Préparer les corrections de position</button>
     <button type="button" id="setup-inventory" class="primary" hidden>Activer la saisie terrain</button>
+    <button type="button" id="setup-photos" class="primary" hidden>Préparer les photos dans Grist</button>
+    <div id="photo-migration" hidden><label>Fichier de rattachement des photos<input type="file" id="migration-file" accept=".json,application/json"></label></div>
   </main>
 </body>
 </html>

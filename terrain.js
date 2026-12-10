@@ -1,10 +1,11 @@
 import {createRepository, dateInput, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS} from './model.js';
 import {contains} from './cartography.js';
 import {createMetropoleMap, downloadMap, importMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js?v=10';
-import {IMPORT_TABLES, prepareSnapshot, snapshotPlant} from './snapshot.js?v=6';
+import {IMPORT_TABLES, PHOTO_COLUMN, prepareSnapshot, snapshotPlant} from './snapshot.js?v=7';
 import {choices, dates, measurements, filterSites, listChoices} from './filters.js';
 import {applyPosition, createPositionRepository, isInventoryCopy, POSITIONS} from './positions.js?v=2';
-import {createInventoryCopyRepository} from './inventory-copy.js?v=1';
+import {createInventoryCopyRepository} from './inventory-copy.js?v=2';
+import {attachmentIds, createPhotoRepository, nativePhotoLink, photoDownload, STAGING} from './photos.js?v=1';
 
 const $ = id => document.getElementById(id);
 const state = {
@@ -14,6 +15,7 @@ const state = {
   plant: null, mode: 'site', draft: null, armed: false, cadastre: false,
   filters: null, matches: null, showAllPlants: false,
   hasPositions: false, canCorrect: false, canManageInventory: false, positionDraft: null,
+  photosReady: false, photoBusy: false, photoAlbum: null,
 };
 const grist = window.grist;
 const queryParams = new URLSearchParams(location.search);
@@ -21,6 +23,8 @@ const enableCorrections = queryParams.get('positions') === '1' && queryParams.ge
 const enableInventory = queryParams.get('saisie') === '1' && queryParams.get('readonly') !== 'true';
 const positionRepo = grist && createPositionRepository(grist);
 const inventoryRepo = grist && createInventoryCopyRepository(grist);
+const photoRepo = grist && createPhotoRepository(grist);
+const migratingPhotos = queryParams.get('reprisePhotos') === '1' && enableInventory;
 let lastViewport;
 let parcelTimer;
 let parcelRequest;
@@ -117,7 +121,7 @@ function mapStatus() {
 }
 
 function backToSite() {
-  if (state.draft?.pending || !mayMoveAwayFromPosition()) return;
+  if (state.draft?.pending || state.photoBusy || !mayMoveAwayFromPosition()) return;
   const verify = state.draft?.attempted;
   state.draft = null;
   state.armed = false;
@@ -135,6 +139,7 @@ function mayMoveAwayFromPosition() {
 }
 
 function mayNavigate() {
+  if (state.photoBusy) return false;
   if (!mayMoveAwayFromPosition()) return false;
   if (!state.draft) return true;
   say('Terminez la saisie ou choisissez Annuler dans la fiche.', true);
@@ -302,7 +307,7 @@ function buildFilters() {
     filterInput('Repere', 'N° de végétal ou SIPI', 'search'),
     filterInput('Commentaires', 'Commentaire contient', 'search'),
   ];
-  if (!state.snapshot) extra.push(filterInput('Photo', 'Photos', null, [['oui', 'Avec photos'], ['non', 'Sans photo']]));
+  if (!state.snapshot || state.photosReady) extra.push(filterInput('Photo', 'Photos', null, [['oui', 'Avec photos'], ['non', 'Sans photo']]));
   fields.replaceChildren(
     filterGroup('Végétal et intervention', primary, true),
     filterGroup('Dates de plantation, de visite et d’intervention', dateFields, true),
@@ -594,7 +599,8 @@ function renderPlant(panel, plant) {
     kv(list, label, kind === 'date' ? dateInput(plant[field]) : plant[field]);
   }
   if (plant.Unite) kv(list, 'Unité', plant.Unite);
-  if (Array.isArray(plant.Photo) && plant.Photo[0] === 'L') kv(list, 'Photos', plant.Photo.length - 1);
+  if (state.snapshot && state.photosReady) renderPhotos(panel, plant);
+  else if (Array.isArray(plant.Photo) && plant.Photo[0] === 'L') kv(list, 'Photos', plant.Photo.length - 1);
   panel.append(list);
   if (state.connected && !state.snapshot) panel.append(button('Modifier le végétal', () => startPlant(plant), 'primary'));
   if (state.canManageInventory && (normalize(plant.Type) === 'arbre' || plant.Date_abattage != null)) {
@@ -606,6 +612,101 @@ function renderPlant(panel, plant) {
       render();
     }));
     panel.append(actions);
+  }
+}
+
+function renderPhotos(panel, plant) {
+  const ids = attachmentIds(plant.Photo);
+  const album = element('details', '', 'position-card photo-album');
+  const content = element('div');
+  album.append(element('summary', 'Photos (' + ids.length + ')'), content);
+  panel.append(album);
+  album.open = state.photoAlbum === plant.id;
+  let loaded = false;
+  async function load() {
+    if (loaded) return;
+    loaded = true;
+    let info;
+    try { info = await photoRepo.token(); } catch { /* The edit controls can still report their own status. */ }
+    if (!album.isConnected) return;
+    if (info) {
+      const list = element('div', '', 'photo-list');
+      for (const [index, id] of ids.entries()) {
+        const card = element('div', '', 'photo-item');
+        const image = document.createElement('img');
+        image.loading = 'lazy';
+        image.alt = 'Photo ' + (index + 1);
+        image.referrerPolicy = 'no-referrer';
+        const link = element('a');
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.href = image.src = photoDownload(info, id);
+        link.append(image);
+        image.addEventListener('error', () => link.replaceChildren(element('span', 'Ouvrir le fichier ' + (index + 1))));
+        card.append(link);
+        if (state.canManageInventory) {
+          const confirm = element('div', '', 'actions');
+          const remove = button('Retirer la photo ' + (index + 1), () => {
+            remove.hidden = true;
+            confirm.hidden = false;
+          });
+          remove.disabled = state.photoBusy;
+          confirm.hidden = true;
+          confirm.append(button('Confirmer le retrait', () => void changePhotos(plant, () => photoRepo.remove(plant.id, id))),
+            button('Annuler', () => { confirm.hidden = true; remove.hidden = false; }));
+          card.append(remove, confirm);
+        }
+        list.append(card);
+      }
+      content.append(list);
+    } else if (ids.length) content.append(element('p', 'Les photos n’ont pas pu être ouvertes dans le widget.'));
+
+    if (state.canManageInventory) {
+      const actions = element('div', '', 'actions');
+      const file = document.createElement('input');
+      file.type = 'file';
+      file.accept = 'image/*';
+      file.hidden = true;
+      const upload = button('Ajouter une photo', () => file.click(), 'primary');
+      upload.disabled = state.photoBusy;
+      file.addEventListener('change', () => {
+        const selected = file.files[0];
+        if (selected) void changePhotos(plant, async () => photoRepo.add(plant.id, [await photoRepo.upload(selected)]));
+      });
+      actions.append(upload, file);
+      const href = info && nativePhotoLink(info, queryParams.get('photoAncre') || '4', plant.id);
+      if (href) {
+        const native = element('a', 'Gérer les photos dans Grist ↗');
+        native.href = href;
+        native.target = '_blank';
+        native.rel = 'noopener noreferrer';
+        actions.append(native);
+      }
+      actions.append(button('Actualiser les photos', () => void changePhotos(plant, () => photoRepo.album(plant.id))));
+      content.append(actions);
+    }
+  }
+  album.addEventListener('toggle', () => {
+    state.photoAlbum = album.open ? plant.id : state.photoAlbum === plant.id ? null : state.photoAlbum;
+    if (album.open) void load();
+  });
+  if (album.open) void load();
+}
+
+async function changePhotos(plant, operation) {
+  if (!state.canManageInventory || state.photoBusy || state.draft || state.positionDraft) return;
+  state.photoBusy = true;
+  say('Mise à jour des photos dans Grist…');
+  render();
+  try {
+    plant.Photo = await operation();
+    updateInventoryFilters();
+    say('Photos mises à jour dans Grist.');
+  } catch {
+    say('Modification non confirmée. Ouvrez « Gérer les photos dans Grist » pour vérifier ou utiliser la cellule native.', true);
+  } finally {
+    state.photoBusy = false;
+    render();
   }
 }
 
@@ -1012,7 +1113,7 @@ function renderMap() {
 
 async function loadInventory(snapshot = state.snapshot, hasPositions = state.hasPositions) {
   if (!snapshot) return state.repo.load();
-  const [{inventory, terrainReady}, sites, positions] = await Promise.all([
+  const [{inventory, terrainReady, photosReady}, sites, positions] = await Promise.all([
     inventoryRepo.read(), state.repo.read(IMPORT_TABLES.sites),
     hasPositions ? state.repo.read(POSITIONS) : [],
   ]);
@@ -1021,6 +1122,7 @@ async function loadInventory(snapshot = state.snapshot, hasPositions = state.has
   data.plants = data.plants.map(plant => applyPosition(plant, byPlant.get(plant.id)));
   data.archived = data.archived.map(plant => applyPosition(plant, byPlant.get(plant.id)));
   data.terrainReady = terrainReady;
+  data.photosReady = photosReady;
   return data;
 }
 
@@ -1162,6 +1264,8 @@ async function connect(access) {
   $('setup').hidden = true;
   $('setup-positions').hidden = true;
   $('setup-inventory').hidden = true;
+  $('setup-photos').hidden = true;
+  $('photo-migration').hidden = true;
   if (access !== 'full') {
     $('access').textContent = 'Carte et adresses';
     render();
@@ -1187,6 +1291,10 @@ async function connect(access) {
       state.hasPositions = hasPositions;
       state.canCorrect = enableCorrections && hasPositions;
       state.canManageInventory = enableInventory && copy && data.terrainReady;
+      state.photosReady = copy && data.photosReady;
+      const stage = migratingPhotos && status.tables.includes(STAGING);
+      $('setup-photos').hidden = !state.canManageInventory || (state.photosReady && (!migratingPhotos || stage));
+      $('photo-migration').hidden = !state.canManageInventory || !state.photosReady || !stage;
       $('setup-positions').hidden = !enableCorrections || !copy || hasPositions;
       $('setup-inventory').hidden = !enableInventory || !copy || data.terrainReady;
       updateInventoryFilters();
@@ -1245,6 +1353,26 @@ if (window.parent !== window && grist) {
     } finally {
       $('setup-inventory').disabled = false;
     }
+  });
+  $('setup-photos').addEventListener('click', async () => {
+    $('setup-photos').disabled = true;
+    try {
+      await photoRepo.setup(migratingPhotos);
+      await connect('full');
+    } catch {
+      say('La colonne de photos n’a pas pu être préparée dans la copie.', true);
+    } finally { $('setup-photos').disabled = false; }
+  });
+  $('migration-file').addEventListener('change', async event => {
+    if (!state.canManageInventory || !migratingPhotos || !event.target.files.length) return;
+    const input = event.target;
+    input.disabled = true;
+    try {
+      const result = await photoRepo.migrate(JSON.parse(await input.files[0].text()));
+      await refresh();
+      say(result.links + ' fichiers rattachés à ' + result.plants + ' fiches dans Grist.');
+    } catch (error) { say(error.message, true); }
+    finally { input.value = ''; input.disabled = false; }
   });
 } else $('access').textContent = 'Carte et adresses';
 void savedMap().then(bundle => {

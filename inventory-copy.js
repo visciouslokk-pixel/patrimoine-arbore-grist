@@ -1,5 +1,5 @@
 import {formatXY, normalize, parseXY, PLANT_FIELDS, rows} from './model.js';
-import {IMPORT_FIELDS, IMPORT_TABLES} from './snapshot.js?v=6';
+import {IMPORT_FIELDS, IMPORT_TABLES, PHOTO_COLUMN} from './snapshot.js?v=7';
 import {isInventoryCopy} from './positions.js?v=2';
 
 const inventory = IMPORT_TABLES.inventory;
@@ -15,7 +15,7 @@ export function createInventoryCopyRepository(grist) {
   return {
     async read() {
       const table = await doc.fetchTable(inventory);
-      return {inventory: rows(table), terrainReady: ready(table)};
+      return {inventory: rows(table), terrainReady: ready(table), photosReady: Object.hasOwn(table, PHOTO_COLUMN)};
     },
     async setup() {
       const table = await checkCopy();

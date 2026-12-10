@@ -26,6 +26,9 @@ main { max-width: 1540px; }
 .position-card { margin: .7rem 0 1rem; padding: .8rem; border: 1px solid var(--stroke); border-radius: .65rem; }
 .position-card h3 { margin-top: 0; }
 .position-card dd { overflow-wrap: anywhere; }
+.photo-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .6rem; margin-top: .6rem; }
+.photo-item img { display: block; width: 100%; max-height: 15rem; object-fit: contain; background: #e7eee9; border-radius: .4rem; }
+.photo-item > button { margin-top: .3rem; }
 .toolbar { border-bottom: 1px solid var(--stroke); }
 .zoom { display: flex; align-items: center; gap: .35rem; margin-left: auto; }
 .zoom output { font-size: .78rem; white-space: nowrap; color: var(--muted); }
