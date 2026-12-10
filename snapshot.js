@@ -51,9 +51,11 @@ export function prepareSnapshot(registry, inventory) {
       }
     }
     const plant = {id: row.id, Site: site.id, ...prepareTranscription(row)};
+    plant.SourceXY = plant.Localisation_XY_ ?? '';
     if (!parseXY(plant.Localisation_XY_) && !plant.Localisation_XY_ && row.Latitude && row.Longitude) {
       plant.Localisation_XY_ = row.Latitude + ',' + row.Longitude;
     }
+    plant.ImportedPosition = plant.Localisation_XY_;
     plants.push(plant);
   }
   return {sites, plants, parcels: [], links: [], visits: []};

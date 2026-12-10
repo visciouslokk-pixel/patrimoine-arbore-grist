@@ -1,8 +1,9 @@
 import {createRepository, dateInput, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS} from './model.js';
 import {contains} from './cartography.js';
-import {createMetropoleMap, downloadMap, importMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js?v=9';
-import {IMPORT_TABLES, prepareSnapshot} from './snapshot.js?v=4';
+import {createMetropoleMap, downloadMap, importMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js?v=10';
+import {IMPORT_TABLES, prepareSnapshot} from './snapshot.js?v=5';
 import {choices, dates, measurements, filterSites, listChoices} from './filters.js';
+import {applyPosition, createPositionRepository, isInventoryCopy, POSITIONS} from './positions.js?v=1';
 
 const $ = id => document.getElementById(id);
 const state = {
@@ -11,8 +12,12 @@ const state = {
   parcel: null, currentFeature: null, features: [], shownFeatures: [], publicAddress: null,
   plant: null, mode: 'site', draft: null, armed: false, cadastre: false,
   filters: null, matches: null, showAllPlants: false,
+  hasPositions: false, canCorrect: false, positionDraft: null,
 };
 const grist = window.grist;
+const queryParams = new URLSearchParams(location.search);
+const enableCorrections = queryParams.get('positions') === '1' && queryParams.get('readonly') !== 'true';
+const positionRepo = grist && createPositionRepository(grist);
 let lastViewport;
 let parcelTimer;
 let parcelRequest;
@@ -20,6 +25,13 @@ let searchRequest;
 let downloadRequest;
 const map = createMetropoleMap($('map'), {
   onPoint(point) {
+    if (state.positionDraft && state.armed) {
+      state.armed = false;
+      state.positionDraft.candidate = formatXY(point);
+      render();
+      reveal('panel');
+      return;
+    }
     if (!state.draft) return;
     state.armed = false;
     state.draft.fields.Localisation_XY_ = formatXY(point);
@@ -28,7 +40,7 @@ const map = createMetropoleMap($('map'), {
     render();
   },
   onPlant: showPlant,
-  onParcel(feature) { if (!state.draft) showParcel(feature); },
+  onParcel(feature) { if (!state.draft && !state.positionDraft) showParcel(feature); },
   onBounds(bounds, zoom) {
     lastViewport = {bounds, zoom};
     $('zoom-reading').value = 'Zoom ' + zoom;
@@ -101,7 +113,7 @@ function mapStatus() {
 }
 
 function backToSite() {
-  if (state.draft?.pending) return;
+  if (state.draft?.pending || !mayMoveAwayFromPosition()) return;
   state.draft = null;
   state.armed = false;
   state.mode = 'site';
@@ -110,7 +122,14 @@ function backToSite() {
   render();
 }
 
+function mayMoveAwayFromPosition() {
+  if (!state.positionDraft) return true;
+  say('Terminez le déplacement ou choisissez Annuler dans la fiche.', true);
+  return false;
+}
+
 function mayNavigate() {
+  if (!mayMoveAwayFromPosition()) return false;
   if (!state.draft) return true;
   say('Terminez la saisie ou choisissez Annuler dans la fiche.', true);
   return false;
@@ -151,6 +170,7 @@ function visiblePlants(site, plants) {
 }
 
 function focusSite() {
+  closeComparison();
   const site = state.data.sites.find(row => row.id === state.site);
   const points = [state.publicAddress?.point, parseXY(site?.Localisation_XY_),
     ...sitePlants().map(plant => parseXY(plant.Localisation_XY_))].filter(Boolean);
@@ -159,6 +179,7 @@ function focusSite() {
 
 async function showSite(site, feature = null) {
   if (!mayNavigate()) return;
+  closeComparison();
   state.site = site?.id ?? null;
   state.publicAddress = null;
   state.currentFeature = feature;
@@ -205,6 +226,8 @@ function showAddress(hit) {
 
 function showPlant(id) {
   if (!mayNavigate() || !state.data.plants.some(plant => plant.id === id && plant.Site === state.site)) return;
+  closeComparison();
+  say();
   state.plant = id;
   state.mode = 'plant';
   render();
@@ -539,19 +562,91 @@ function plantLabel(plant) {
 
 function renderPlant(panel, plant) {
   panel.append(button('Retour au site', backToSite), element('h2', plantLabel(plant)));
+  if (state.snapshot) renderPosition(panel, plant);
   const list = element('dl');
   for (const field of PLANT_FIELDS) {
+    if (state.snapshot && field === 'Localisation_XY_') continue;
     const [label, kind] = fieldInfo[field];
     kv(list, label, kind === 'date' ? dateInput(plant[field]) : plant[field]);
-  }
-  if (state.snapshot && parseXY(plant.Localisation_XY_)) {
-    const position = element('p', 'Position issue de l’inventaire d’origine.', 'muted');
-    panel.append(position);
   }
   if (plant.Unite) kv(list, 'Unité', plant.Unite);
   if (Array.isArray(plant.Photo) && plant.Photo[0] === 'L') kv(list, 'Photos', plant.Photo.length - 1);
   panel.append(list);
   if (state.connected && !state.snapshot) panel.append(button('Modifier le végétal', () => startPlant(plant), 'primary'));
+}
+
+function renderPosition(panel, plant) {
+  const card = element('section', '', 'position-card');
+  const coords = element('dl');
+  const draft = state.positionDraft;
+  card.append(element('h3', 'Position sur la carte'), coords);
+  kv(coords, 'Coordonnées d’origine', plant.Position?.XY_origine ?? plant.SourceXY, 'Non renseignées');
+  if (plant.Position) kv(coords, 'Position corrigée', plant.Position.XY_corrigee);
+  panel.append(card);
+  if (!draft) {
+    if (state.canCorrect) card.append(button(parseXY(plant.Localisation_XY_) ? 'Déplacer ce point' : 'Placer ce point', () => {
+      state.positionDraft = {base: plant.Position ?? null, candidate: '', revision: crypto.randomUUID()};
+      armPosition();
+    }, 'primary'));
+    return;
+  }
+
+  if (draft.candidate) kv(coords, 'Nouvelle position proposée', draft.candidate);
+  const originalPoint = parseXY(plant.Position?.XY_origine ?? plant.SourceXY);
+  const instruction = state.armed ? 'Touchez le nouvel emplacement sur la carte Grand Lyon.' :
+    'Vérifiez le nouveau repère jaune.' + (originalPoint ? ' Le contour bleu indique la position d’origine.' : '');
+  card.append(element('p', instruction, 'muted'));
+  const actions = element('div', '', 'actions');
+  if (draft.candidate) {
+    const save = button(draft.pending ? 'Vérification dans Grist…' : draft.attempted ? 'Vérifier et réessayer' :
+      'Enregistrer la position', () => void savePosition(plant), 'primary');
+    save.disabled = Boolean(draft.pending) || !state.canCorrect;
+    actions.append(save);
+    if (!draft.attempted) actions.append(button('Repositionner', armPosition));
+  }
+  const cancel = button('Annuler', () => {
+    state.positionDraft = null;
+    state.armed = false;
+    say();
+    if (draft.attempted) void refresh();
+    else render();
+  });
+  cancel.disabled = Boolean(draft.pending);
+  actions.append(cancel);
+  card.append(actions);
+}
+
+function armPosition() {
+  closeComparison();
+  state.positionDraft.candidate = '';
+  state.armed = true;
+  say();
+  render();
+  reveal('map');
+}
+
+async function savePosition(plant) {
+  const draft = state.positionDraft;
+  if (!state.canCorrect || !draft?.candidate || draft.pending) return;
+  draft.pending = true;
+  draft.attempted = true;
+  render();
+  try {
+    const result = await positionRepo.save(plant, draft.base, draft.candidate, draft.revision);
+    const correction = result.saved ?? result.conflict;
+    const original = {...plant, Position: undefined, Localisation_XY_: plant.ImportedPosition};
+    state.data.plants = state.data.plants.map(row => row.id === plant.id ? applyPosition(original, correction) : row);
+    state.positionDraft = null;
+    const point = parseXY(correction?.XY_corrigee);
+    if (point) map.center([point]);
+    say(result.saved ? 'Position enregistrée dans la copie. Coordonnées d’origine conservées.' :
+      'La position a changé dans une autre session. Vérifiez la position affichée avant de recommencer.', !result.saved);
+  } catch {
+    say('Enregistrement non confirmé. Vérifiez la même tentative pour éviter un doublon.', true);
+  } finally {
+    draft.pending = false;
+    render();
+  }
 }
 
 const fieldInfo = {
@@ -766,23 +861,30 @@ function render() {
 
 function renderMap() {
   const site = state.data.sites.find(row => row.id === state.site);
+  const selected = state.data.plants.find(plant => plant.id === state.plant);
   const parcels = new Map([...state.features, ...state.shownFeatures, state.currentFeature].filter(Boolean)
     .map(feature => [feature.properties.identifiant, feature]));
   map.render({
     bundle: state.bundle, detail: state.detail, parcels: [...parcels.values()],
     selectedParcel: state.parcel, plants: visiblePlants(state.site, sitePlants()), selectedPlant: state.plant,
     sitePoint: state.publicAddress?.point ?? parseXY(site?.Localisation_XY_),
-    provisional: state.draft && parseXY(state.draft.fields.Localisation_XY_),
+    originalPosition: (selected?.Position || state.positionDraft) && parseXY(selected?.Position?.XY_origine ?? selected?.SourceXY),
+    provisional: state.positionDraft ? parseXY(state.positionDraft.candidate) :
+      state.draft && parseXY(state.draft.fields.Localisation_XY_),
     armed: state.armed, cadastre: state.cadastre,
   });
 }
 
-async function loadInventory() {
-  if (!state.snapshot) return state.repo.load();
-  const [inventory, sites] = await Promise.all([
+async function loadInventory(snapshot = state.snapshot, hasPositions = state.hasPositions) {
+  if (!snapshot) return state.repo.load();
+  const [inventory, sites, positions] = await Promise.all([
     state.repo.read(IMPORT_TABLES.inventory), state.repo.read(IMPORT_TABLES.sites),
+    hasPositions ? state.repo.read(POSITIONS) : [],
   ]);
-  return prepareSnapshot(sites, inventory);
+  const data = prepareSnapshot(sites, inventory);
+  const byPlant = new Map(positions.map(position => [position.Vegetal, position]));
+  data.plants = data.plants.map(plant => applyPosition(plant, byPlant.get(plant.id)));
+  return data;
 }
 
 async function refresh() {
@@ -819,16 +921,48 @@ $('filters').addEventListener('reset', event => {
 });
 $('search').addEventListener('submit', search);
 $('cadastre').addEventListener('click', () => {
+  closeComparison();
   state.cadastre = !state.cadastre;
   $('cadastre').setAttribute('aria-pressed', String(state.cadastre));
   scheduleParcels();
   renderMap();
 });
 $('detail').addEventListener('click', () => {
+  closeComparison();
   state.detail = !state.detail;
   $('detail').setAttribute('aria-pressed', String(state.detail));
   renderMap();
   mapStatus();
+});
+
+const imageryItem = 'c03a526d94704bfb839445e80de95495';
+function closeComparison() {
+  if ($('comparison').hidden) return;
+  $('comparison').hidden = true;
+  $('comparison').removeAttribute('src');
+  $('map').inert = false;
+  $('arcgis-link').hidden = true;
+  $('zoom-controls').hidden = false;
+  $('compare').textContent = 'Comparer les fonds';
+  $('compare').setAttribute('aria-pressed', 'false');
+}
+
+$('compare').addEventListener('click', () => {
+  if (!$('comparison').hidden) { closeComparison(); return; }
+  if (!lastViewport) return;
+  const extent = lastViewport.bounds.toBBoxString().split(',').map(value => Number(value).toFixed(5)).join(',');
+  const locationParams = new URLSearchParams({webmap: imageryItem, extent});
+  const embedParams = new URLSearchParams(locationParams);
+  embedParams.set('zoom', 'true');
+  embedParams.set('disable_scroll', 'true');
+  $('comparison').src = 'https://www.arcgis.com/apps/Embed/index.html?' + embedParams;
+  $('arcgis-link').href = 'https://www.arcgis.com/apps/mapviewer/index.html?' + locationParams;
+  $('comparison').hidden = false;
+  $('map').inert = true;
+  $('arcgis-link').hidden = false;
+  $('zoom-controls').hidden = true;
+  $('compare').textContent = 'Revenir à Grand Lyon';
+  $('compare').setAttribute('aria-pressed', 'true');
 });
 $('center').addEventListener('click', focusSite);
 $('zoom-in').addEventListener('click', () => map.zoom(1.35));
@@ -882,7 +1016,9 @@ $('download').addEventListener('click', async () => {
 async function connect(access) {
   const token = ++connection;
   state.connected = false;
+  state.canCorrect = false;
   $('setup').hidden = true;
+  $('setup-positions').hidden = true;
   if (access !== 'full') {
     $('access').textContent = 'Carte et adresses';
     render();
@@ -891,16 +1027,21 @@ async function connect(access) {
   try {
     const status = await state.repo.inspect();
     const snapshot = Object.values(IMPORT_TABLES).every(table => status.tables.includes(table));
-    const data = snapshot ? prepareSnapshot(await state.repo.read(IMPORT_TABLES.sites), await state.repo.read(IMPORT_TABLES.inventory)) :
-      status.ready ? await state.repo.load() : null;
+    const copy = snapshot && isInventoryCopy(status.tables);
+    const hasPositions = copy && status.tables.includes(POSITIONS);
+    const data = snapshot || status.ready ? await loadInventory(snapshot, hasPositions) : null;
     if (token !== connection) return;
     $('setup').hidden = !status.setup;
     if (data) {
       state.data = data;
       state.connected = true;
       state.snapshot = snapshot;
+      state.hasPositions = hasPositions;
+      state.canCorrect = enableCorrections && hasPositions;
+      $('setup-positions').hidden = !enableCorrections || !copy || hasPositions;
       buildFilters();
-      $('access').textContent = snapshot ? 'Inventaire · consultation' : 'Inventaire · Grist';
+      $('access').textContent = state.canCorrect ? 'Inventaire · correction des positions' :
+        snapshot ? 'Inventaire · consultation' : 'Inventaire · Grist';
       say();
     } else {
       $('access').textContent = 'Carte et adresses';
@@ -916,7 +1057,7 @@ async function connect(access) {
 
 let connection = 0;
 if (window.parent !== window && grist) {
-  state.repo = createRepository(grist, new URL(location.href).searchParams.get('initialiser') === '1');
+  state.repo = createRepository(grist, queryParams.get('initialiser') === '1');
   grist.onOptions((_options, interaction) => { void connect(interaction?.accessLevel); });
   grist.ready({requiredAccess: 'full'});
   $('setup').addEventListener('click', async () => {
@@ -929,6 +1070,18 @@ if (window.parent !== window && grist) {
       console.error(error);
     } finally {
       $('setup').disabled = false;
+    }
+  });
+  $('setup-positions').addEventListener('click', async () => {
+    $('setup-positions').disabled = true;
+    try {
+      await positionRepo.setup();
+      await connect('full');
+    } catch (error) {
+      say('La table de corrections n’a pas pu être préparée. Vérifiez les droits sur la copie.', true);
+      console.error(error);
+    } finally {
+      $('setup-positions').disabled = false;
     }
   });
 } else $('access').textContent = 'Carte et adresses';

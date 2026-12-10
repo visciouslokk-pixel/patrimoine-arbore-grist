@@ -7,10 +7,10 @@
   <meta name="color-scheme" content="light">
   <title>Patrimoine arboré</title>
   <link rel="stylesheet" href="./vendor/leaflet.css">
-  <link rel="stylesheet" href="./terrain.css?v=8">
+  <link rel="stylesheet" href="./terrain.css?v=10">
   <script defer src="./vendor/leaflet.js"></script>
   <script defer src="./grist-plugin-api.js"></script>
-  <script type="module" src="./terrain.js?v=9"></script>
+  <script type="module" src="./terrain.js?v=10"></script>
 </head>
 <body>
   <header class="top">
@@ -57,13 +57,18 @@
           <button type="button" id="cadastre" aria-pressed="false">Cadastre</button>
           <button type="button" id="center">Cadrer</button>
           <button type="button" id="detail" aria-pressed="false" hidden>Détail en ligne</button>
-          <div class="zoom">
+          <button type="button" id="compare" aria-pressed="false" aria-controls="comparison">Comparer les fonds</button>
+          <a id="arcgis-link" target="_blank" rel="noopener noreferrer" hidden>Ouvrir dans ArcGIS ↗</a>
+          <div id="zoom-controls" class="zoom">
             <output id="zoom-reading" aria-label="Niveau de zoom"></output>
             <button type="button" id="zoom-in" aria-label="Agrandir la carte">+</button>
             <button type="button" id="zoom-out" aria-label="Réduire la carte">−</button>
           </div>
         </div>
-        <div id="map" class="map" aria-label="Carte de la Métropole de Lyon"></div>
+        <div class="map-view">
+          <div id="map" class="map" aria-label="Carte de la Métropole de Lyon"></div>
+          <iframe id="comparison" title="Ancien fond Esri World Imagery" referrerpolicy="no-referrer" hidden></iframe>
+        </div>
       </div>
       <aside class="right-pane" aria-label="Résultats et fiche">
         <p id="notice" role="status" aria-live="polite"></p>
@@ -72,6 +77,7 @@
       </aside>
     </section>
     <button type="button" id="setup" class="primary" hidden>Préparer le document Grist</button>
+    <button type="button" id="setup-positions" class="primary" hidden>Préparer les corrections de position</button>
   </main>
 </body>
 </html>

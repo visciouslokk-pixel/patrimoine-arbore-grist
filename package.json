@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node --check terrain.js && node --check metropole.js && node --check cartography.js && node --check filters.js && node --check snapshot.js && node --check model.js"
+    "check": "node --check terrain.js && node --check metropole.js && node --check cartography.js && node --check filters.js && node --check snapshot.js && node --check model.js && node --check positions.js"
   }
 }

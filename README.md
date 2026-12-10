@@ -19,7 +19,7 @@ Le détail téléchargeable ajoute 14 634 tuiles de zoom 17, soit environ 0,83 m
 
 Publier le dépôt avec GitHub Pages et saisir l’URL depuis une vue personnalisée du document autorisé. Le widget utilise le SDK officiel pour lire les tables. Les données déjà présentes dans Grist sont recherchées en premier. La BAN locale puis la Géoplateforme couvrent les autres adresses. Une adresse publique ou une parcelle trouvée par recherche reste un résultat de consultation.
 
-L’import Excel de l’inventaire Grand Lyon expose `Inventaire_Patrimoine_Arbore` et `BD_SIPI`. Le widget affiche leurs données en consultation. Le rapprochement d’un végétal avec un site exige un code GIMA unique ou une correspondance unique par nom et adresse. Les lignes sans rattachement certain restent consultables. L’export Excel n’emporte pas les formules Grist, les références natives, les fichiers joints ou les règles d’accès. Une duplication native autorisée est requise pour un raccordement qui les conserve.
+L’import Excel de l’inventaire Grand Lyon expose `Inventaire_Patrimoine_Arbore` et `BD_SIPI`. Le rapprochement d’un végétal avec un site exige un code GIMA unique ou une correspondance unique par nom et adresse. Les lignes sans rattachement certain restent consultables. L’export Excel n’emporte pas les formules Grist, les références natives, les fichiers joints ou les règles d’accès. Une duplication native autorisée est requise pour un raccordement qui les conserve.
 
 La liste défilante reprend le référentiel complet. La recherche avancée combine les critères de genre, cultivar, intervention, dates et autres champs de la fiche. Pour apparaître dans les résultats, un site doit posséder au moins un végétal qui satisfait les critères combinés. Une date d’intervention utilisée en filtre est la date renseignée dans l’inventaire, dont le sens opérationnel doit être confirmé.
 
@@ -29,7 +29,11 @@ Le document Grist d’essai existant utilise ses tables `PA_*`. Leur édition et
 
 L’ancien widget affiche Esri World Imagery. Le nouveau utilise l’orthophoto Grand Lyon 2023, en ligne et sur l’appareil. Sur les 626 points valides exportés, la longitude et la latitude issues de la colonne XY correspondent exactement aux deux colonnes utilisées par l’ancien widget. La comparaison d’images à trois endroits donne moins de 0,1 pixel d’écart entre le fond Grand Lyon local de niveau 16 et son flux en ligne au même cadrage. Les décalages estimés entre images Esri et Grand Lyon diffèrent suivant l’emprise et le zoom. Sur les échantillons concluants, ils atteignent environ 0,5 m à Neuville, 2,5 m à Oullins et 1,7 à 3,3 m autour de la Part-Dieu. Ces mesures portent sur les images et les motifs visibles, sans relevé de terrain.
 
-Pour contrôler un site, comparer plusieurs repères stables au sol, répartis sur la parcelle, puis vérifier les végétaux en question au pied du tronc sur le terrain. Conserver les coordonnées sources et documenter les corrections validées dans la copie de travail. Un décalage commun à plusieurs points d’un site doit être vérifié avant d’envisager une correction groupée.
+**Comparer les fonds** ouvre Esri World Imagery dans la visionneuse ArcGIS officielle, centrée sur la zone affichée. La consultation du fond Esri nécessite une connexion et transmet seulement l’emprise cartographique au service. **Revenir à Grand Lyon** récupère le cadrage exact et les repères du widget. [Visionneuse ArcGIS](https://www.arcgis.com/home/item.html?id=c03a526d94704bfb839445e80de95495)
+
+Sur la copie, activer `positions=1` dans l’URL du widget, puis **Préparer les corrections de position**. `PA_Positions.Vegetal` référence le végétal par son identifiant de ligne Grist. Lors du premier enregistrement, `XY_origine` conserve le texte source tel qu’il apparaît dans la copie. `XY_corrigee` fournit la position affichée sur la carte et `Revision` permet de vérifier une tentative ou de détecter une modification concurrente. Le widget écrit uniquement dans `PA_Positions` pour ce parcours.
+
+Dans la fiche du végétal, **Déplacer ce point** prépare la pose sur le fond Grand Lyon. Le repère jaune indique la proposition et le cercle bleu la position d’origine. La validation enregistre la correction pour les utilisateurs de la copie. **Annuler** ferme un déplacement en cours. Les champs sont affichés au format latitude,longitude.
 
 ## Vérification et retour
 

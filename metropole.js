@@ -332,6 +332,9 @@ export function createMetropoleMap(container, {onPoint, onPlant, onParcel, onBou
       marker(parseXY(plant.Localisation_XY_), selected ? '#ff8b38' : '#216a42', selected ? 9 : 6,
         () => onPlant(plant.id));
     }
+    if (state.originalPosition) L.circleMarker(latLng(state.originalPosition), {
+      radius: 13, color: '#bdf8ff', weight: 3, dashArray: '4 3', fill: false, interactive: false,
+    }).addTo(markers);
     marker(state.provisional, '#ffb525', 8);
   }
 

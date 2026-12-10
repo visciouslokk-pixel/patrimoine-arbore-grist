@@ -20,6 +20,12 @@ main { max-width: 1540px; }
 .right-pane { grid-area: info; min-width: 0; }
 .right-pane > :first-child { margin-top: 0; }
 .cartography .map { min-height: clamp(20rem, 63vh, 42rem); z-index: 0; }
+.map-view { position: relative; }
+#comparison { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #f0f3f0; }
+#arcgis-link { font-size: .85rem; }
+.position-card { margin: .7rem 0 1rem; padding: .8rem; border: 1px solid var(--stroke); border-radius: .65rem; }
+.position-card h3 { margin-top: 0; }
+.position-card dd { overflow-wrap: anywhere; }
 .toolbar { border-bottom: 1px solid var(--stroke); }
 .zoom { display: flex; align-items: center; gap: .35rem; margin-left: auto; }
 .zoom output { font-size: .78rem; white-space: nowrap; color: var(--muted); }
