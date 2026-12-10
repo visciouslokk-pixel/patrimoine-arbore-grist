@@ -1,5 +1,5 @@
 import {rows} from './model.js';
-import {IMPORT_TABLES, PHOTO_COLUMN} from './snapshot.js?v=7';
+import {IMPORT_TABLES, PHOTO_COLUMN, PHOTO_SIGNATURE} from './snapshot.js?v=8';
 import {isInventoryCopy} from './positions.js?v=2';
 
 export const STAGING = 'PA_Reprise_Photos';
@@ -20,9 +20,12 @@ function sourceKey(record) {
     .map(value => String(value ?? '').trim());
 }
 
-export function photoDownload(info, id) {
+export function photoDownload(info, id, row) {
   const url = new URL(info.baseUrl + '/attachments/' + id + '/download');
   url.searchParams.set('auth', info.token);
+  url.searchParams.set('tableId', TABLE);
+  url.searchParams.set('colId', PHOTO_COLUMN);
+  url.searchParams.set('rowId', String(row));
   return url.href;
 }
 
@@ -53,7 +56,7 @@ export function createPhotoRepository(grist) {
       const ids = attachmentIds(raw);
       const desired = transform(ids);
       if (same(ids, desired)) return raw;
-      const require = {id: plantId, [PHOTO_COLUMN]: raw ?? null};
+      const require = {id: plantId, [PHOTO_SIGNATURE]: ids.join(',')};
       try {
         await grist.getTable(TABLE).upsert({require, fields: {[PHOTO_COLUMN]: desired.length ? ['L', ...desired] : null}},
           {add: false, parseStrings: false});
@@ -75,6 +78,9 @@ export function createPhotoRepository(grist) {
       const table = await doc.fetchTable(TABLE);
       const actions = [];
       if (!Object.hasOwn(table, PHOTO_COLUMN)) actions.push(['AddColumn', TABLE, PHOTO_COLUMN, {type: 'Attachments', label: 'Photos terrain'}]);
+      if (!Object.hasOwn(table, PHOTO_SIGNATURE)) actions.push(['AddColumn', TABLE, PHOTO_SIGNATURE, {
+        type: 'Text', isFormula: true, formula: '\",\".join(str(photo.id) for photo in $' + PHOTO_COLUMN + ')',
+      }]);
       if (stage && !tables.includes(STAGING)) actions.push(['AddTable', STAGING, [{id: 'Fichiers', type: 'Attachments'}]]);
       if (actions.length) await doc.applyUserActions(actions);
     },
@@ -118,7 +124,7 @@ export function createPhotoRepository(grist) {
       });
       const pending = plans.filter(plan => !same(attachmentIds(plan.before), plan.desired));
       if (pending.length) await grist.getTable(TABLE).upsert(pending.map(plan => ({
-        require: {id: plan.id, [PHOTO_COLUMN]: plan.before}, fields: {[PHOTO_COLUMN]: ['L', ...plan.desired]},
+        require: {id: plan.id, [PHOTO_SIGNATURE]: attachmentIds(plan.before).join(',')}, fields: {[PHOTO_COLUMN]: ['L', ...plan.desired]},
       })), {add: false, parseStrings: false});
       const after = new Map((await read()).map(row => [row.id, attachmentIds(row[PHOTO_COLUMN])]));
       if (plans.some(plan => !plan.desired.every(id => after.get(plan.id)?.includes(id)))) {

@@ -2,6 +2,7 @@ import {normalize} from './model.js';
 
 export const IMPORT_TABLES = {inventory: 'Inventaire_Patrimoine_Arbore', sites: 'BD_SIPI'};
 export const PHOTO_COLUMN = 'Photos_terrain';
+export const PHOTO_SIGNATURE = 'Signature_photos_terrain';
 export const IMPORT_FIELDS = {
   Type: 'Type', Genre_espece: 'Genre_espece', Cultivar: 'Cultivar', Port: 'Port',
   Plantation: 'Date_de_plantation', Localisation_XY_: 'Localisation_XY_', Hauteur: 'Si_arbre_hauteur_m_',

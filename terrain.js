@@ -1,11 +1,11 @@
 import {createRepository, dateInput, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS} from './model.js';
 import {contains} from './cartography.js';
 import {createMetropoleMap, downloadMap, importMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js?v=10';
-import {IMPORT_TABLES, prepareSnapshot, snapshotPlant} from './snapshot.js?v=7';
+import {IMPORT_TABLES, prepareSnapshot, snapshotPlant} from './snapshot.js?v=8';
 import {choices, dates, measurements, filterSites, listChoices} from './filters.js';
 import {applyPosition, createPositionRepository, isInventoryCopy, POSITIONS} from './positions.js?v=2';
-import {createInventoryCopyRepository} from './inventory-copy.js?v=2';
-import {attachmentIds, createPhotoRepository, nativePhotoLink, photoDownload, STAGING} from './photos.js?v=2';
+import {createInventoryCopyRepository} from './inventory-copy.js?v=3';
+import {attachmentIds, createPhotoRepository, nativePhotoLink, photoDownload, STAGING} from './photos.js?v=3';
 
 const $ = id => document.getElementById(id);
 const state = {
@@ -629,6 +629,7 @@ function renderPhotos(panel, plant) {
     let info;
     try { info = await photoRepo.token(); } catch { /* The edit controls can still report their own status. */ }
     if (!album.isConnected) return;
+    const href = info && nativePhotoLink(info, queryParams.get('photoAncre') || '4', plant.id);
     if (info) {
       const list = element('div', '', 'photo-list');
       for (const [index, id] of ids.entries()) {
@@ -640,9 +641,12 @@ function renderPhotos(panel, plant) {
         const link = element('a');
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        link.href = image.src = photoDownload(info, id);
+        link.href = image.src = photoDownload(info, id, plant.id);
         link.append(image);
-        image.addEventListener('error', () => link.replaceChildren(element('span', 'Ouvrir le fichier ' + (index + 1))));
+        image.addEventListener('error', () => {
+          if (href) link.href = href;
+          link.replaceChildren(element('span', 'Ouvrir la photo ' + (index + 1) + ' dans Grist'));
+        });
         card.append(link);
         if (state.canManageInventory) {
           const confirm = element('div', '', 'actions');
@@ -663,20 +667,22 @@ function renderPhotos(panel, plant) {
 
     if (state.canManageInventory) {
       const actions = element('div', '', 'actions');
-      const file = document.createElement('input');
-      file.type = 'file';
-      file.accept = 'image/*';
-      file.hidden = true;
-      const upload = button('Ajouter une photo', () => file.click(), 'primary');
-      upload.disabled = state.photoBusy;
-      file.addEventListener('change', () => {
-        const selected = file.files[0];
-        if (selected) void changePhotos(plant, async () => photoRepo.add(plant.id, [await photoRepo.upload(selected)]));
-      });
-      actions.append(upload, file);
-      const href = info && nativePhotoLink(info, queryParams.get('photoAncre') || '4', plant.id);
+      const nativeOnly = queryParams.get('photoNatif') === '1';
+      if (!nativeOnly) {
+        const file = document.createElement('input');
+        file.type = 'file';
+        file.accept = 'image/*';
+        file.hidden = true;
+        const upload = button('Ajouter une photo', () => file.click(), 'primary');
+        upload.disabled = state.photoBusy;
+        file.addEventListener('change', () => {
+          const selected = file.files[0];
+          if (selected) void changePhotos(plant, async () => photoRepo.add(plant.id, [await photoRepo.upload(selected)]));
+        });
+        actions.append(upload, file);
+      }
       if (href) {
-        const native = element('a', 'Gérer les photos dans Grist ↗');
+        const native = element('a', nativeOnly ? 'Ajouter une photo dans Grist ↗' : 'Gérer les photos dans Grist ↗');
         native.href = href;
         native.target = '_blank';
         native.rel = 'noopener noreferrer';
@@ -703,7 +709,7 @@ async function changePhotos(plant, operation) {
     updateInventoryFilters();
     say('Photos mises à jour dans Grist.');
   } catch {
-    say('Modification non confirmée. Ouvrez « Gérer les photos dans Grist » pour vérifier ou utiliser la cellule native.', true);
+    say('Modification non confirmée. Ouvrez la cellule de photos dans Grist ou actualisez l’album avant de réessayer.', true);
   } finally {
     state.photoBusy = false;
     render();
