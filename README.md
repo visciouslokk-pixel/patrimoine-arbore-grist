@@ -43,9 +43,9 @@ Sur la fiche d’un site du référentiel, **Ajouter un végétal** prépare la 
 
 ## Photos
 
-`Photos_terrain` est une colonne de pièces jointes de la copie. Ouvrir **Photos** sur la fiche pour charger ses images. **Retirer la photo** enlève uniquement son lien avec la fiche. Pour ajouter depuis Grist, utiliser **Gérer les photos dans Grist**, puis **Actualiser les photos** après le retour au widget. Le bouton d’envoi direct dépend de l’autorisation des requêtes depuis l’hébergement du widget par l’instance.
+`Photos_terrain` est une colonne de pièces jointes de la copie. La formule `Signature_photos_terrain` détecte les changements simultanés de l’album. Ouvrir **Photos** sur la fiche. **Retirer la photo** enlève son lien avec la fiche. Sur l’instance Grand Lyon, **Ajouter une photo dans Grist** ouvre la cellule du végétal. Utiliser **Actualiser les photos** après le retour. Les liens **Ouvrir la photo dans Grist** donnent accès à la cellule native lorsque les miniatures ne s’affichent pas dans le widget.
 
-Pour une reprise, le mode `reprisePhotos=1` permet de préparer une table temporaire de pièces jointes. Le fichier de rattachement relie chaque fiche à des identifiants de fichiers déjà présents dans cette table. Le widget vérifie l’unicité de la correspondance par numéro SIPI, code de site, numéro du végétal et coordonnées, avant d’ajouter les liens. Désactiver le mode de reprise après contrôle des rattachements.
+Pour une reprise, le mode `reprisePhotos=1` permet de préparer une table de transit de pièces jointes. Le plan de rattachement au format JSON relie chaque fiche à des identifiants de fichiers déjà présents dans cette table. Le widget vérifie l’unicité de la correspondance par numéro SIPI, code de site, numéro du végétal et coordonnées, avant d’ajouter les liens. Désactiver le mode de reprise après contrôle des rattachements.
 
 ## Vérification et retour
 
