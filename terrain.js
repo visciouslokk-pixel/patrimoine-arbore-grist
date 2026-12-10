@@ -1369,16 +1369,18 @@ if (window.parent !== window && grist) {
       say('La colonne de photos n’a pas pu être préparée dans la copie.', true);
     } finally { $('setup-photos').disabled = false; }
   });
-  $('migration-file').addEventListener('change', async event => {
-    if (!state.canManageInventory || !migratingPhotos || !event.target.files.length) return;
-    const input = event.target;
-    input.disabled = true;
+  $('photo-migration').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!state.canManageInventory || !migratingPhotos || event.submitter.disabled) return;
+    const input = $('migration-plan');
+    event.submitter.disabled = true;
     try {
-      const result = await photoRepo.migrate(JSON.parse(await input.files[0].text()));
+      const result = await photoRepo.migrate(JSON.parse(input.value));
       await refresh();
+      input.value = '';
       say(result.links + ' fichiers rattachés à ' + result.plants + ' fiches dans Grist.');
     } catch (error) { say(error.message, true); }
-    finally { input.value = ''; input.disabled = false; }
+    finally { event.submitter.disabled = false; }
   });
 } else $('access').textContent = 'Carte et adresses';
 void savedMap().then(bundle => {

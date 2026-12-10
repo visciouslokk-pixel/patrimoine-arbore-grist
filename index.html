@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="./terrain.css?v=12">
   <script defer src="./vendor/leaflet.js"></script>
   <script defer src="./grist-plugin-api.js"></script>
-  <script type="module" src="./terrain.js?v=14"></script>
+  <script type="module" src="./terrain.js?v=15"></script>
 </head>
 <body>
   <header class="top">
@@ -80,7 +80,10 @@
     <button type="button" id="setup-positions" class="primary" hidden>Préparer les corrections de position</button>
     <button type="button" id="setup-inventory" class="primary" hidden>Activer la saisie terrain</button>
     <button type="button" id="setup-photos" class="primary" hidden>Préparer les photos dans Grist</button>
-    <div id="photo-migration" hidden><label>Fichier de rattachement des photos<input type="file" id="migration-file" accept=".json,application/json"></label></div>
+    <form id="photo-migration" hidden>
+      <label>Plan de rattachement des photos<textarea id="migration-plan" required></textarea></label>
+      <button type="submit" class="primary">Rattacher les photos</button>
+    </form>
   </main>
 </body>
 </html>
