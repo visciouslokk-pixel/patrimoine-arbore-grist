@@ -1,6 +1,6 @@
 import {createRepository, dateInput, formatXY, normalize, parseXY, timestamp, RISK, TYPES, PLANT_FIELDS} from './model.js';
 import {contains} from './cartography.js';
-import {createMetropoleMap, downloadMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js?v=8';
+import {createMetropoleMap, downloadMap, importMap, findAddresses, findParcels, parcelsIn, savedMap} from './metropole.js?v=9';
 import {IMPORT_TABLES, prepareSnapshot} from './snapshot.js?v=4';
 import {choices, dates, measurements, filterSites, listChoices} from './filters.js';
 
@@ -88,7 +88,7 @@ function scheduleParcels() {
 
 function mapStatus() {
   $('download').textContent = state.bundle?.detail ? 'Vérifier la mise à jour' : state.bundle ?
-    'Télécharger le détail HD' : 'Télécharger la carte HD';
+    'Télécharger le détail HD · 82 Mo' : 'Télécharger la carte HD · 113 Mo';
   $('detail').hidden = !state.bundle;
   if (!state.bundle) {
     zoneStatus('Orthophoto métropolitaine en ligne · carte HD téléchargeable');
@@ -833,14 +833,37 @@ $('detail').addEventListener('click', () => {
 $('center').addEventListener('click', focusSite);
 $('zoom-in').addEventListener('click', () => map.zoom(1.35));
 $('zoom-out').addEventListener('click', () => map.zoom(1 / 1.35));
+$('choose-map').addEventListener('click', () => $('map-file').click());
+$('map-file').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  if (!file || downloadRequest) return;
+  const choose = $('choose-map');
+  choose.disabled = true;
+  $('download').disabled = true;
+  zoneStatus('Lecture et enregistrement du fichier cartographique…');
+  try {
+    state.bundle = await importMap(file);
+    state.detail = false;
+    $('detail').setAttribute('aria-pressed', 'false');
+    renderMap();
+    mapStatus();
+  } catch {
+    zoneStatus('Impossible d’importer cette carte. Vérifiez le fichier et le stockage disponible.');
+  } finally {
+    event.target.value = '';
+    choose.disabled = false;
+    $('download').disabled = false;
+  }
+});
 $('download').addEventListener('click', async () => {
   if (downloadRequest) { downloadRequest.abort(); return; }
   downloadRequest = new AbortController();
+  $('choose-map').disabled = true;
   $('download').textContent = 'Annuler le téléchargement';
   zoneStatus('Préparation du téléchargement…');
   try {
     state.bundle = await downloadMap(downloadRequest.signal, (completed, total) => {
-      zoneStatus('Téléchargement de la carte · ' + Math.floor(100 * completed / total) + ' %');
+      zoneStatus('Téléchargement · ' + Math.floor(100 * completed / total) + ' % sur ' + Math.round(total / 1e6) + ' Mo');
     });
     state.detail = false;
     $('detail').setAttribute('aria-pressed', 'false');
@@ -852,6 +875,7 @@ $('download').addEventListener('click', async () => {
       'Carte locale indisponible. Le fond en ligne reste accessible.');
   } finally {
     downloadRequest = null;
+    $('choose-map').disabled = false;
   }
 });
 

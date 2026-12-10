@@ -46,10 +46,49 @@ export async function savedMap() {
   return isComplete(bundle) ? bundle : null;
 }
 
+async function persistMap(bundle, hasDetail) {
+  if (!isComplete(bundle) || (hasDetail && !completeDetail(bundle.detail))) {
+    throw new Error('Les fichiers cartographiques sont incomplets.');
+  }
+  await storage('readwrite', store => store.put(bundle, storageKey));
+  const confirmed = await savedMap();
+  if (!confirmed || (hasDetail && !confirmed.detail)) throw new Error('Impossible de relire la carte enregistrée.');
+  return confirmed;
+}
+
+export async function importMap(file) {
+  const header = await file.slice(0, 12).arrayBuffer();
+  const magic = new TextDecoder().decode(header.slice(0, 8));
+  if (magic !== 'PAORT017' || header.byteLength !== 12 || file.size > 200e6) {
+    throw new Error('Ce fichier ne correspond pas au paquet Grand Lyon.');
+  }
+  const length = new DataView(header).getUint32(8, true);
+  if (length === 0 || length > 2e6 || length + 12 >= file.size) throw new Error('Index cartographique invalide.');
+  const {manifest, detail} = JSON.parse(await file.slice(12, length + 12).text());
+  if (manifest?.maxZoom !== 16 || detail?.zoom !== 17 || !Array.isArray(detail.parts) ||
+      typeof detail.tiles !== 'object' || typeof manifest.tiles !== 'object') {
+    throw new Error('Version de paquet inconnue.');
+  }
+  let offset = length + 12;
+  const part = size => {
+    if (!Number.isSafeInteger(size) || size <= 0 || offset + size > file.size) {
+      throw new Error('Fichier cartographique incomplet.');
+    }
+    const blob = file.slice(offset, offset + size);
+    offset += size;
+    return blob;
+  };
+  const tiles = part(manifest.tileBytes);
+  const addresses = part(manifest.addressBytes);
+  const parts = detail.parts.map(([, size]) => part(size));
+  if (offset !== file.size) throw new Error('La taille du paquet ne correspond pas à son index.');
+  return persistMap({manifest, tiles, addresses, detail: {manifest: detail, parts}}, true);
+}
+
 export async function downloadMap(signal, onProgress) {
   const [mainResponse, detailResponse] = await Promise.all([
     request(new URL('manifest.json', assets), signal),
-    fetch(new URL('detail-17.json', assets), {signal, credentials: 'omit'}),
+    fetch(new URL('detail-17.json', assets), {signal, credentials: 'omit', cache: 'no-cache'}),
   ]);
   if (!detailResponse.ok && detailResponse.status !== 404) throw new Error('Détail HD indisponible.');
   const manifest = await mainResponse.json();
@@ -85,12 +124,8 @@ export async function downloadMap(signal, onProgress) {
     }
     bundle.detail = {manifest: detail, parts};
   }
-  if (!isComplete(bundle) || (detail && !completeDetail(bundle.detail))) throw new Error('Téléchargement incomplet. Réessayez.');
   signal.throwIfAborted();
-  await storage('readwrite', store => store.put(bundle, storageKey));
-  const confirmed = await savedMap();
-  if (!confirmed || (detail && !confirmed.detail)) throw new Error('Impossible de relire la carte enregistrée.');
-  return confirmed;
+  return persistMap(bundle, Boolean(detail));
 }
 
 export function localTile(bundle, {z, x, y}) {

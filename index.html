@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="./terrain.css?v=8">
   <script defer src="./vendor/leaflet.js"></script>
   <script defer src="./grist-plugin-api.js"></script>
-  <script type="module" src="./terrain.js?v=8"></script>
+  <script type="module" src="./terrain.js?v=9"></script>
 </head>
 <body>
   <header class="top">
@@ -48,7 +48,9 @@
       </details>
       <div class="cartography">
         <div class="zone">
-          <button type="button" id="download">Télécharger la carte HD</button>
+          <button type="button" id="download">Télécharger la carte HD · 113 Mo</button>
+          <button type="button" id="choose-map">Importer une carte</button>
+          <input type="file" id="map-file" accept=".paarb" hidden>
           <p id="zone-status" role="status">Métropole de Lyon · données cartographiques et adresses</p>
         </div>
         <div class="toolbar">

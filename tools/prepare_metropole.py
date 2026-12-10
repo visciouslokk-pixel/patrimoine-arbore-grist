@@ -29,7 +29,7 @@ ZOOM = 16
 MIN_ZOOM = 10
 TILE_SIZE = 256
 DETAIL_ZOOM = 17
-PART_BYTES = 32 * 1024 * 1024
+PART_BYTES = 8 * 1024 * 1024
 ORIGIN = math.pi * 6378137
 OUTPUT = Path(__file__).resolve().parents[1] / 'metropole'
 
@@ -81,7 +81,7 @@ def tile_extent(zoom):
     return math.floor(left), math.floor(top), math.ceil(right), math.ceil(bottom)
 
 
-def iter_tiles(zoom, quality, first_row=None, last_row=None, parent_columns=None):
+def iter_tiles(zoom, quality, first_row=None, last_row=None, parent_columns=None, raster=None):
     # At zoom 16, select the COG overview with 1.6 m native pixels.
     overview = max(0, 4 + 16 - zoom)
     step = 2 * ORIGIN / (2 ** zoom)
@@ -90,7 +90,7 @@ def iter_tiles(zoom, quality, first_row=None, last_row=None, parent_columns=None
     transform = from_origin(left * step - ORIGIN, ORIGIN - top * step, step / TILE_SIZE, step / TILE_SIZE)
     first_row = top if first_row is None else first_row
     last_row = bottom if last_row is None else last_row
-    with rasterio.open('/vsicurl/' + COG, overview_level=overview) as source:
+    with rasterio.open(raster or '/vsicurl/' + COG, overview_level=overview) as source:
         with WarpedVRT(source, crs='EPSG:3857', transform=transform, width=width, height=height,
                        resampling=Resampling.bilinear, src_nodata=0, nodata=0) as layer:
             for y in range(first_row, last_row):
@@ -126,26 +126,26 @@ def build_tiles():
 
 
 def build_detail_block(task):
-    first, last, parent_columns, directory = task
+    first, last, parent_columns, directory, raster = task
     path = Path(directory) / f'{first}.bin'
     offsets = []
     with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', CPL_VSIL_CURL_ALLOWED_EXTENSIONS='.tiff',
                       GDAL_HTTP_TIMEOUT='30', GDAL_HTTP_MAX_RETRY='2', GDAL_CACHEMAX=55_000_000):
         with path.open('wb') as archive:
-            for key, data in iter_tiles(DETAIL_ZOOM, 67, first, last, parent_columns):
+            for key, data in iter_tiles(DETAIL_ZOOM, 67, first, last, parent_columns, raster):
                 offsets.append((key, len(data)))
                 archive.write(data)
     print(f'Détail : {last - first} rangées, {len(offsets):,} tuiles', flush=True)
     return path, offsets
 
 
-def build_detail():
+def build_detail(raster=None):
     indexes = {}
     parts = []
     archive = io.BytesIO()
 
     def save_part():
-        name = f'detail-17-{len(parts) + 1}.bin'
+        name = f'detail-17-part-{len(parts) + 1:02}.bin'
         parts.append([name, archive.tell()])
         (OUTPUT / name).write_bytes(archive.getbuffer())
         archive.seek(0)
@@ -160,7 +160,7 @@ def build_detail():
                 parent_columns.setdefault(y, []).append(x)
     _, top, _, bottom = tile_extent(DETAIL_ZOOM)
     with TemporaryDirectory() as work:
-        tasks = [(first, min(first + 18, bottom), parent_columns, work) for first in range(top, bottom, 18)]
+        tasks = [(first, min(first + 18, bottom), parent_columns, work, raster) for first in range(top, bottom, 18)]
         with ProcessPoolExecutor(max_workers=6) as pool:
             for path, offsets in pool.map(build_detail_block, tasks):
                 with path.open('rb') as block:
@@ -179,10 +179,11 @@ def build_detail():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--detail-only', action='store_true')
+    parser.add_argument('--raster', type=Path, help='Use a local copy of the official COG for the HD detail')
     args = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True)
     if args.detail_only:
-        build_detail()
+        build_detail(args.raster)
         return
     updated, count = build_addresses()
     tiles = build_tiles()
